@@ -601,16 +601,60 @@ async function saveItem(item){
 
 /* ================= TABLE ================= */
 function renderCatTabs(){
-  $("#catTabs").innerHTML = state.categories.map(c=>`<button data-cat="${c.id}" class="${c.id===state.tableCat?"on":""}">${esc(c.name)}</button>`).join("");
+  $("#catTabs").innerHTML = state.categories.map(c=>`<button data-cat="${c.id}" class="${c.id===state.tableCat?"on":""}">${esc(c.name)}</button>`).join("")
+    + `<button data-cat="reg" class="${state.tableCat==="reg"?"on":""}">📋 Register platieb</button>`;
 }
-$("#catTabs").onclick = e => { const b=e.target.closest("[data-cat]"); if(!b) return; state.tableCat=+b.dataset.cat; renderCatTabs(); renderTable(); };
+$("#catTabs").onclick = e => { const b=e.target.closest("[data-cat]"); if(!b) return; state.tableCat = b.dataset.cat==="reg" ? "reg" : +b.dataset.cat; renderCatTabs(); renderTable(); };
 
 function sheetTitle(catId, period){
   const [y,m] = period.split("-");
   return `evidencia vydavkov ${state.prevadzka} ${catName(catId).toLowerCase()} ${m}/${y.slice(2)}`.replace(/\s+/g," ");
 }
 
-function renderTable(){
+// Реєстр: неоплачені + оплачені в році вибраного місяця, блоки за датою úhrady
+async function loadRegister(){
+  const y = Number($("#period").value.slice(0,4));
+  const { data, error } = await sb.from("inv_invoices").select("*")
+    .or(`uhrada.is.null,and(uhrada.gte.${y}-01-01,uhrada.lt.${y+1}-01-01)`).order("id");
+  if(error){ toast("Помилка: "+error.message); return []; }
+  return state.regRows = data;
+}
+const PREV_CSS = p => { const c = prevColor(p); return c ? `background:#${c.slice(2)};color:#1b1f1c` : ""; };
+function renderRegister(){
+  const rows = state.regRows || [];
+  const y = $("#period").value.slice(0,4);
+  $("#tableTitle").textContent = `${state.firma} register platieb ${y}`;
+  const line = r => { const p = artParts(r.article_id); const bez = r.suma_fa_bez_dph ?? r.suma_cash_bez_dph;
+    const adm = String(r.prevadzka||"").toLowerCase()==="admin";
+    return `<tr data-id="${r.id}" ${adm?'style="background:#f4cccc;color:#1b1f1c"':""}>
+      <td><input type="checkbox" class="chk" value="${r.id}"></td>
+      <td>${fmtDate(r.datum)}</td><td style="${PREV_CSS(r.prevadzka)}">${esc(r.prevadzka||"")}</td>
+      <td>${esc(r.dodavatel)}</td><td>${esc(r.cislo_dokladu||r.vs||"")}</td>
+      <td class="n">${fmtNum(bez)}</td><td class="n"><b>${fmtNum(r.celkom)}</b></td><td>${esc((r.mena||"EUR").toLowerCase())}</td>
+      <td>${esc(r.cfz||state.cfz)}</td><td>${esc(p.type)}</td><td>${esc(p.item)}</td><td>${esc(p.add)}</td>
+      <td>${esc(r.manazer||"")}</td><td>${esc(r.specifikacia||r.poznamka||"")}</td>
+      <td><input type="date" value="${r.uhrada||""}" data-uhrada="${r.id}"></td>
+      <td>${r.file_path?`<button class="iconbtn" title="Скан" data-scan="${r.id}">📎</button>`:""}<button class="iconbtn" title="Редагувати" data-edit="${r.id}">✎</button></td></tr>`; };
+  const unpaid = rows.filter(r=>!r.uhrada), paid = rows.filter(r=>r.uhrada);
+  const dates = [...new Set(paid.map(r=>r.uhrada))].sort().reverse();
+  const fmt2 = d => { const [yy,mm,dd]=d.split("-"); return `${dd}.${mm}.${yy}`; };
+  const total = g => fmtNum(r2(g.reduce((a,r)=>a+(+r.celkom||0),0)));
+  $("#grid").innerHTML = `<thead><tr><th><input type="checkbox" id="chkAll"></th><th>Data</th><th>Prevadzka</th><th>Partner</th><th>č. faktúry</th>
+      <th class="n">Suma bez DPH</th><th class="n">s DPH</th><th>Mena</th><th>Centrum fin. zodpovednosti</th><th>Druh platby</th>
+      <th>Item / položka</th><th>Item (additionaly)</th><th>Manažér</th><th>Špecifikácia</th><th>úhrada</th><th></th></tr></thead><tbody>
+    ${unpaid.length?`<tr class="total"><td></td><td colspan="15">Neuhradené (${unpaid.length}) · ${total(unpaid)} €</td></tr>`:""}
+    ${unpaid.map(line).join("")}
+    ${dates.map(d=>{ const g = paid.filter(r=>r.uhrada===d);
+      return `<tr><td colspan="16" style="background:#f4b183;color:#1b1f1c;font-weight:700">${esc(state.firma)} ${fmt2(d)} · ${g.length} · ${total(g)} €</td></tr>` + g.map(line).join(""); }).join("")}
+    </tbody>`;
+  $("#tableEmpty").textContent = rows.length ? "" : "Реєстр за цей рік порожній.";
+  $("#chkAll").onchange = e => $$(".chk").forEach(c=>c.checked=e.target.checked);
+}
+
+async function renderTable(){
+  const isReg = state.tableCat==="reg";
+  $("#bulkMoveBtn").classList.toggle("hidden", isReg);
+  if(isReg){ await loadRegister(); renderRegister(); return; }
   const rows = state.invoices.filter(r=>r.category_id===state.tableCat);
   $("#tableTitle").textContent = sheetTitle(state.tableCat, $("#period").value);
   const sum = k => r2(rows.reduce((a,r)=>a+(Number(r[k])||0),0));
@@ -636,15 +680,16 @@ function renderTable(){
   $("#chkAll").onchange = e => $$(".chk").forEach(c=>c.checked=e.target.checked);
 }
 
+const rowById = id => state.invoices.find(r=>r.id==id) || (state.regRows||[]).find(r=>r.id==id);
 $("#grid").addEventListener("change", async e => {
   const id = e.target.dataset.uhrada; if(!id) return;
   const { error } = await sb.from("inv_invoices").update({ uhrada: e.target.value || null }).eq("id", id);
-  if(error) toast("Помилка: "+error.message); else { state.invoices.find(r=>r.id==id).uhrada = e.target.value||null; toast("Úhrada збережена"); }
+  if(error) toast("Помилка: "+error.message); else { const r = rowById(id); if(r) r.uhrada = e.target.value||null; toast("Úhrada збережена"); if(state.tableCat==="reg") renderTable(); }
 });
 $("#grid").addEventListener("click", async e => {
   const t = e.target.closest("[data-del],[data-scan],[data-edit]"); if(!t) return;
   if(t.dataset.del){
-    const r = state.invoices.find(x=>x.id==t.dataset.del);
+    const r = rowById(t.dataset.del);
     if(!confirm(`Видалити ${r.dodavatel}, VS ${r.vs||""}?`)) return;
     const { error } = await sb.from("inv_invoices").delete().eq("id", r.id);
     if(error) return toast("Помилка: "+error.message);
@@ -652,13 +697,13 @@ $("#grid").addEventListener("click", async e => {
     loadInvoices();
   }
   if(t.dataset.scan){
-    const r = state.invoices.find(x=>x.id==t.dataset.scan);
+    const r = rowById(t.dataset.scan);
     const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(r.file_path, 600);
     if(error) return toast("Помилка: "+error.message);
     if(r.file_path.endsWith(".pdf")) window.open(data.signedUrl, "_blank", "noopener");
     else openDialog(`${r.dodavatel} · ${r.vs||""}`, `<img src="${data.signedUrl}" style="width:100%">`);
   }
-  if(t.dataset.edit) editRow(state.invoices.find(x=>x.id==t.dataset.edit));
+  if(t.dataset.edit) editRow(rowById(t.dataset.edit));
 });
 
 function editRow(r){
@@ -770,6 +815,7 @@ $("#exportBtn").onclick = async () => {
   const period = $("#period").value; await loadInvoices();
   const wb = new ExcelJS.Workbook(); wb.creator = "Evidencia výdavkov";
   for (const c of state.categories) addSheet(wb, c.name, sheetTitle(c.id, period), state.invoices.filter(r=>r.category_id===c.id));
+  buildRegisterSheet(wb, "Register platieb", await loadRegister());
   const [y,m] = period.split("-");
   await downloadWb(wb, `evidencia vydavkov ${m}.${y}.xlsx`);
 };
