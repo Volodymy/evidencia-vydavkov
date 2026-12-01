@@ -1,0 +1,918 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Evidencia výdavkov</title>
+<meta name="theme-color" content="#1f6f43">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%231f6f43'/><path d='M9 8h14v16H9z' fill='white'/><path d='M12 13h8M12 17h8M12 21h5' stroke='%231f6f43' stroke-width='2'/></svg>">
+<script src="vendor/supabase.js"></script>
+<script src="vendor/exceljs.min.js"></script>
+<style>
+:root{
+  --bg:#f5f6f4; --panel:#ffffff; --ink:#1b1f1c; --muted:#5f6b63; --line:#dfe3df;
+  --accent:#1f6f43; --accent-ink:#fff; --accent-soft:#e3f1e8;
+  --warn:#9a6200; --warn-soft:#fff4dc; --err:#b3261e; --err-soft:#fde8e6;
+  --cash:#dce9f7; --radius:10px;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#121614; --panel:#1b201d; --ink:#e7ece8; --muted:#9aa69f; --line:#2d3530;
+    --accent:#4fbf83; --accent-ink:#08140d; --accent-soft:#1c3327;
+    --warn:#f0b24a; --warn-soft:#3a2d12; --err:#ff8a80; --err-soft:#3d1a17; --cash:#1d2b3a;
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+.hidden{display:none!important}
+header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--line)}
+.bar{max-width:1200px;margin:0 auto;padding:10px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.brand{font-weight:700;margin-right:auto}
+nav{display:flex;gap:4px}
+nav button{border:0;background:none;padding:8px 12px;border-radius:8px;cursor:pointer;color:var(--muted)}
+nav button.on{background:var(--accent-soft);color:var(--ink);font-weight:600}
+main{max-width:1200px;margin:0 auto;padding:16px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:16px}
+h2{font-size:18px;margin:0 0 12px}
+h3{font-size:15px;margin:16px 0 8px}
+.btn{border:1px solid var(--line);background:var(--panel);padding:9px 14px;border-radius:8px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:var(--muted)}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+.btn.danger{color:var(--err)}
+.btn:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+label.f{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted);min-width:0}
+label.f input,label.f select,label.f textarea,.inp{border:1px solid var(--line);background:var(--bg);border-radius:7px;padding:8px 9px;font-size:15px;color:var(--ink);width:100%}
+.drop{border:2px dashed var(--line);border-radius:var(--radius);padding:28px 16px;text-align:center;cursor:pointer;transition:.15s}
+.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.drop strong{display:block;font-size:17px;margin-bottom:4px}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.card{border:1px solid var(--line);border-radius:var(--radius);margin-bottom:12px;overflow:hidden;background:var(--panel)}
+.card-h{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+.card-h .name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.card-b{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:16px;padding:14px}
+.preview{width:100%;max-height:360px;object-fit:contain;border:1px solid var(--line);border-radius:8px;background:var(--bg);cursor:zoom-in}
+.pdfbox{display:flex;align-items:center;justify-content:center;height:160px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.grid .w2{grid-column:span 2}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600;background:var(--bg);border:1px solid var(--line)}
+.pill.ok{background:var(--accent-soft);border-color:transparent}
+.pill.err{background:var(--err-soft);color:var(--err);border-color:transparent}
+.pill.wait{background:var(--warn-soft);color:var(--warn);border-color:transparent}
+.warns{background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:13px}
+.warns ul{margin:4px 0 0;padding-left:18px}
+.errbox{background:var(--err-soft);color:var(--err);border-radius:8px;padding:8px 12px;margin:10px 0;font-size:14px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.tabs button{border:1px solid var(--line);background:var(--panel);border-radius:99px;padding:6px 14px;cursor:pointer}
+.tabs button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;white-space:nowrap}
+th{background:var(--bg);font-weight:600;font-size:13px;position:sticky;top:0}
+td.n,th.n{text-align:right}
+td.cash{background:var(--cash)}
+tr.total td{font-weight:700;background:var(--bg)}
+td input[type=date]{border:1px solid transparent;background:transparent;padding:3px;border-radius:5px;color:var(--ink)}
+td input[type=date]:hover,td input[type=date]:focus{border-color:var(--line)}
+.iconbtn{border:0;background:none;cursor:pointer;padding:4px 6px;border-radius:6px;color:var(--muted)}
+.iconbtn:hover{background:var(--bg);color:var(--ink)}
+.auth{max-width:380px;margin:10vh auto}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;z-index:50;max-width:calc(100% - 32px)}
+dialog{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);color:var(--ink);padding:0;max-width:min(960px,calc(100% - 24px));width:100%}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+.dlg-h{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+.dlg-b{padding:14px;max-height:80vh;overflow:auto}
+.spin{width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;display:inline-block;animation:sp 0.8s linear infinite;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (max-width:760px){
+  .card-b{grid-template-columns:minmax(0,1fr)}
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .preview{max-height:220px}
+  .brand{width:100%}
+}
+</style>
+</head>
+<body>
+
+<!-- ===== AUTH ===== -->
+<section id="authView" class="auth hidden">
+  <div class="panel">
+    <h2>Evidencia výdavkov</h2>
+    <p class="muted small">Увійдіть або створіть обліковий запис.</p>
+    <form id="authForm">
+      <label class="f">E-mail<input id="authEmail" type="email" required autocomplete="email"></label><br>
+      <label class="f">Пароль<input id="authPass" type="password" required minlength="6" autocomplete="current-password"></label><br>
+      <div class="row">
+        <button class="btn primary" type="submit" id="loginBtn">Увійти</button>
+        <button class="btn" type="button" id="signupBtn">Зареєструватися</button>
+      </div>
+      <div id="authMsg" class="small" style="margin-top:10px"></div>
+    </form>
+  </div>
+</section>
+
+<section id="noAccessView" class="auth hidden">
+  <div class="panel">
+    <h2>Немає доступу</h2>
+    <p>Ваш обліковий запис ще не додано до системи. Попросіть адміністратора додати ваш e-mail у «Налаштуваннях».</p>
+    <button class="btn" onclick="logout()">Вийти</button>
+  </div>
+</section>
+
+<!-- ===== APP ===== -->
+<div id="appView" class="hidden">
+<header>
+  <div class="bar">
+    <div class="brand">📄 Evidencia výdavkov</div>
+    <label class="row small muted">Obdobie
+      <input type="month" id="period" class="inp" style="width:auto;padding:5px 8px">
+    </label>
+    <nav>
+      <button data-tab="add" class="on">Додати</button>
+      <button data-tab="table">Таблиця</button>
+      <button data-tab="settings">Налаштування</button>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <!-- ADD -->
+  <section id="tab-add">
+    <div class="panel">
+      <div class="drop" id="drop">
+        <strong>Перетягніть фото або PDF фактур сюди</strong>
+        <span class="muted">або натисніть, щоб вибрати файли (можна кілька одразу)</span>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn primary" id="cameraBtn">📷 Сфотографувати</button>
+        <button class="btn" id="pickBtn">📁 Вибрати файли</button>
+        <span style="flex:1"></span>
+        <button class="btn primary hidden" id="saveAllBtn">Зберегти всі готові</button>
+      </div>
+      <input type="file" id="fileInput" accept="image/*,application/pdf" multiple class="hidden">
+      <input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden">
+    </div>
+    <div id="queue"></div>
+  </section>
+
+  <!-- TABLE -->
+  <section id="tab-table" class="hidden">
+    <div class="panel">
+      <div class="row" style="margin-bottom:12px">
+        <h2 style="margin:0;flex:1" id="tableTitle">Таблиця</h2>
+        <button class="btn primary" id="exportRegBtn">⬇ Register platieb</button>
+        <button class="btn" id="exportBtn">⬇ Excel за місяць</button>
+        <button class="btn" id="exportAllBtn">⬇ Excel за весь час</button>
+      </div>
+      <div class="tabs" id="catTabs"></div>
+      <div class="row small" style="margin-bottom:8px" id="bulkBar">
+        <span class="muted">Позначені:</span>
+        <input type="date" id="bulkDate" class="inp" style="width:auto;padding:5px 8px">
+        <button class="btn" id="bulkPayBtn">Поставити úhradu</button>
+        <button class="btn" id="bulkMoveBtn">Перенести в іншу таблицю</button>
+      </div>
+      <div class="tablewrap"><table id="grid"></table></div>
+      <p class="muted small" id="tableEmpty"></p>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="tab-settings" class="hidden">
+    <div class="panel">
+      <h2>Evidencia — 3 таблиці (prevádzky)</h2>
+      <p class="muted small">Кожна таблиця — окремий аркуш «evidencia vydavkov suroviny …». Підказка (адреса, назва) допомагає Claude визначити заклад.</p>
+      <div id="catEdit"></div>
+      <label class="f" style="max-width:320px;margin-top:10px">Слово в заголовку (evidencia vydavkov <b>suroviny</b> nivy 11/26)
+        <input id="prevadzka" class="inp">
+      </label>
+      <h3>Register platieb</h3>
+      <div class="grid">
+        <label class="f w2">Prevádzky (через кому)<input id="setPrevadzky" class="inp"></label>
+        <label class="f">Centrum fin. zodpovednosti<input id="setCfz" class="inp"></label>
+        <label class="f">Manažér (за замовчуванням)<input id="setManazer" class="inp"></label>
+        <label class="f">Firma<input id="setFirma" class="inp"></label>
+      </div>
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="saveCatsBtn">Зберегти</button></div>
+    </div>
+    <div class="panel">
+      <h2>Постачальники</h2>
+      <p class="muted small">Система запам'ятовує, в яку таблицю йде кожен постачальник (за IČO).</p>
+      <div class="tablewrap"><table id="supGrid"></table></div>
+    </div>
+    <div class="panel">
+      <h2>Користувачі</h2>
+      <div id="members"></div>
+      <div class="row hidden" id="addMemberRow" style="margin-top:10px">
+        <input id="memberEmail" type="email" class="inp" placeholder="e-mail зареєстрованого користувача" style="max-width:320px">
+        <button class="btn" id="addMemberBtn">Додати</button>
+      </div>
+    </div>
+    <div class="row"><button class="btn" onclick="logout()">Вийти</button></div>
+  </section>
+</main>
+</div>
+
+<dialog id="dlg">
+  <div class="dlg-h"><strong id="dlgTitle"></strong><button class="iconbtn" onclick="dlg.close()">✕</button></div>
+  <div class="dlg-b" id="dlgBody"></div>
+</dialog>
+
+<script>
+const SUPABASE_URL = "https://sylggnepqzkvcpzwuoig.supabase.co";
+const SUPABASE_KEY = "sb_publishable_Ln0roKjXQuo-UeKiIpcGyw_4w034eCO";
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const BUCKET = "inv-scans";
+
+const $ = (s, el=document) => el.querySelector(s);
+const $$ = (s, el=document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dlg = $("#dlg");
+
+const state = { user:null, isAdmin:false, categories:[], suppliers:[], invoices:[], tableCat:1, prevadzka:"", queue:[],
+  articles:[], prevadzky:[], cfz:"CMI FAST FOOD", manazer:"", firma:"S7 s.r.o." };
+// "auto fuel-palivo" -> "auto fuel"
+const shortEn = s => String(s||"").split("-")[0].trim();
+const artById = id => state.articles.find(a=>a.id===+id);
+function artParts(id){
+  // Druh platby = skupina, Item/položka = článok, Item (additionaly) = podčlánok
+  const a = artById(id); if(!a) return { type:"", item:"", add:"" };
+  const g = shortEn(a.grp); const type = g.toUpperCase()==="CAPEX" ? "CAPEX" : g.toLowerCase();
+  return a.parent ? { type, item:shortEn(a.parent), add:shortEn(a.name) } : { type, item:shortEn(a.name), add:"" };
+}
+function articleOptions(sel){
+  const groups = [...new Set(state.articles.map(a=>a.grp))];
+  return `<option value="">— не вибрано —</option>` + groups.map(g=>`<optgroup label="${esc(g)}">${
+    state.articles.filter(a=>a.grp===g).map(a=>`<option value="${a.id}" ${a.id==sel?"selected":""}>${a.parent?"&nbsp;&nbsp;&nbsp;– ":""}${esc(a.name)}</option>`).join("")}</optgroup>`).join("");
+}
+// Prevádzka -> evidencia (Nivy/Slnečnice -> Nivy, Nitra/Promenáda -> Nitra)
+function catForPrev(p){
+  const first = String(p||"").split(/[\/\s]/)[0].trim().toLowerCase(); if(!first) return null;
+  return state.categories.find(c=>c.name.toLowerCase()===first)?.id ?? null;
+}
+const prevOptions = sel => `<option value="">—</option>` + state.prevadzky.map(p=>`<option ${p===sel?"selected":""}>${esc(p)}</option>`).join("");
+
+function toast(msg, ms=3000){
+  const t = document.createElement("div"); t.className="toast"; t.textContent=msg;
+  document.body.appendChild(t); setTimeout(()=>t.remove(), ms);
+}
+const curMonth = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`; };
+const fmtDate = iso => { if(!iso) return ""; const [y,m,d]=iso.split("-"); return `${+d}.${+m}.${y}`; };
+const fmtNum = v => v==null || v==="" ? "" : Number(v).toLocaleString("sk-SK",{minimumFractionDigits:2,maximumFractionDigits:2});
+const num = v => { if(v==null) return null; const s=String(v).replace(/\s/g,"").replace(",","."); if(s==="") return null; const n=Number(s); return isFinite(n)? Math.round(n*100)/100 : null; };
+const r2 = n => Math.round(n*100)/100;
+const catName = id => state.categories.find(c=>c.id===id)?.name ?? "?";
+
+/* ================= AUTH ================= */
+function show(view){
+  for (const v of ["authView","noAccessView","appView"]) $("#"+v).classList.toggle("hidden", v!==view);
+}
+$("#authForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const { error } = await sb.auth.signInWithPassword({ email:$("#authEmail").value.trim(), password:$("#authPass").value });
+  $("#authMsg").textContent = error ? "Помилка: " + error.message : "";
+});
+$("#signupBtn").onclick = async () => {
+  const email=$("#authEmail").value.trim(), password=$("#authPass").value;
+  if(!email || password.length<6){ $("#authMsg").textContent="Введіть e-mail і пароль (мін. 6 символів)."; return; }
+  const { data, error } = await sb.auth.signUp({ email, password, options:{ emailRedirectTo: location.origin + location.pathname } });
+  if(error){ $("#authMsg").textContent = "Помилка: " + error.message; return; }
+  $("#authMsg").textContent = data.session ? "" : "Перевірте пошту та підтвердіть реєстрацію, потім увійдіть.";
+};
+async function logout(){ await sb.auth.signOut(); location.reload(); }
+
+sb.auth.onAuthStateChange((_evt, session) => { setTimeout(()=>onSession(session), 0); });
+let booted = false;
+async function onSession(session){
+  if(!session){ booted=false; show("authView"); return; }
+  if(booted && state.user?.id===session.user.id) return;
+  booted = true; state.user = session.user;
+  const { data:ok, error } = await sb.rpc("inv_claim_first_admin");
+  if(error || !ok){ show("noAccessView"); return; }
+  const { data:adm } = await sb.rpc("inv_is_admin"); state.isAdmin = !!adm;
+  show("appView");
+  $("#period").value = sessionStorageGet("period") || curMonth();
+  await loadRefs();
+  await loadInvoices();
+}
+function sessionStorageGet(k){ try{ return sessionStorage.getItem(k); }catch{ return null; } }
+function sessionStorageSet(k,v){ try{ sessionStorage.setItem(k,v); }catch{} }
+
+async function loadRefs(){
+  const [c, s, st, ar] = await Promise.all([
+    sb.from("inv_categories").select("*").order("id"),
+    sb.from("inv_suppliers").select("*").order("name"),
+    sb.from("inv_settings").select("*"),
+    sb.from("inv_articles").select("*").order("id"),
+  ]);
+  state.categories = c.data || [];
+  state.suppliers = s.data || [];
+  state.articles = ar.data || [];
+  const setting = k => (st.data||[]).find(x=>x.key===k)?.value;
+  state.prevadzka = setting("prevadzka") ?? "";
+  try{ state.prevadzky = JSON.parse(setting("prevadzky") || "[]"); }catch{ state.prevadzky = []; }
+  state.cfz = setting("cfz") ?? "CMI FAST FOOD";
+  state.manazer = setting("manazer") ?? "";
+  state.firma = setting("firma") ?? "S7 s.r.o.";
+  renderCatTabs(); renderSettings();
+}
+async function loadInvoices(){
+  const { data, error } = await sb.from("inv_invoices").select("*").eq("obdobie", $("#period").value).order("id");
+  if(error){ toast("Помилка завантаження: "+error.message); return; }
+  state.invoices = data; renderTable();
+}
+$("#period").addEventListener("change", () => { sessionStorageSet("period", $("#period").value); loadInvoices(); renderQueue(); });
+
+/* ================= NAV ================= */
+$$("nav button").forEach(b => b.onclick = () => {
+  $$("nav button").forEach(x=>x.classList.toggle("on", x===b));
+  for (const t of ["add","table","settings"]) $("#tab-"+t).classList.toggle("hidden", t!==b.dataset.tab);
+  if(b.dataset.tab==="table") loadInvoices();
+});
+
+/* ================= UPLOAD QUEUE ================= */
+const drop = $("#drop");
+drop.onclick = () => $("#fileInput").click();
+$("#pickBtn").onclick = () => $("#fileInput").click();
+$("#cameraBtn").onclick = () => $("#cameraInput").click();
+$("#fileInput").onchange = e => { addFiles(e.target.files); e.target.value=""; };
+$("#cameraInput").onchange = e => { addFiles(e.target.files); e.target.value=""; };
+["dragenter","dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => addFiles(e.dataTransfer.files));
+
+let qid = 0;
+function addFiles(files){
+  for (const file of files){
+    const item = { id:++qid, file, status:"wait", error:null, form:null, warnings:[], previewUrl:null, b64:null, mediaType:null, path:null, dup:null };
+    state.queue.unshift(item);
+    runItem(item);
+  }
+  renderQueue();
+}
+
+const blobToB64 = blob => new Promise((res, rej) => { const r=new FileReader(); r.onload=()=>res(String(r.result).split(",")[1]); r.onerror=rej; r.readAsDataURL(blob); });
+
+async function prepareImage(file){
+  // Зменшуємо фото та конвертуємо в JPEG (iPhone HEIC теж декодується браузером).
+  const url = URL.createObjectURL(file);
+  try{
+    const img = await new Promise((res, rej) => { const i=new Image(); i.onload=()=>res(i); i.onerror=()=>rej(new Error("Не вдалося відкрити зображення (формат не підтримується браузером)")); i.src=url; });
+    const MAX = 1800;
+    const k = Math.min(1, MAX / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth*k); c.height = Math.round(img.naturalHeight*k);
+    const ctx = c.getContext("2d"); ctx.fillStyle="#fff"; ctx.fillRect(0,0,c.width,c.height); ctx.drawImage(img,0,0,c.width,c.height);
+    const blob = await new Promise(res => c.toBlob(res, "image/jpeg", 0.88));
+    return { blob, mediaType:"image/jpeg", ext:"jpg" };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+async function runItem(item){
+  try{
+    item.status = "work"; renderQueue();
+    const isPdf = item.file.type === "application/pdf" || /\.pdf$/i.test(item.file.name);
+    let blob, mediaType, ext;
+    if(isPdf){
+      if(item.file.size > 20*1024*1024) throw new Error("PDF більший за 20 МБ");
+      blob = item.file; mediaType = "application/pdf"; ext = "pdf";
+    } else {
+      ({ blob, mediaType, ext } = await prepareImage(item.file));
+    }
+    item.mediaType = mediaType;
+    item.previewUrl = URL.createObjectURL(blob);
+    const b64 = await blobToB64(blob);
+
+    // архів скану
+    const path = `${$("#period").value}/${crypto.randomUUID()}.${ext}`;
+    const up = sb.storage.from(BUCKET).upload(path, blob, { contentType: mediaType });
+
+    const { data, error } = await sb.functions.invoke("inv-extract", {
+      body: { file_b64: b64, media_type: mediaType, categories: state.categories.map(c=>({id:c.id,name:c.name,hint:c.hint})),
+        articles: state.articles.map(a=>({ id:a.id, label:`${a.grp} / ${a.full_name}` })), prevadzky: state.prevadzky },
+    });
+    const upRes = await up;
+    if(!upRes.error) item.path = path;
+    if(error){
+      let msg = error.message;
+      try{ const j = await error.context.json(); if(j?.error) msg = j.error; }catch{}
+      throw new Error(msg);
+    }
+    if(data?.error) throw new Error(data.error);
+    fillForm(item, data.data);
+    item.status = "ready";
+    await checkDup(item);
+  } catch(e){
+    item.status = "error"; item.error = e.message || String(e);
+  }
+  renderQueue();
+}
+
+function fillForm(item, x){
+  const ico = (x.supplier?.ico || "").replace(/\D/g,"") || null;
+  const known = ico ? state.suppliers.find(s=>s.ico===ico) : null;
+  const isCash = x.doc_type==="pokladnicny_doklad" || x.payment_method==="hotovost" || x.payment_method==="karta";
+  const base = x.total_without_vat, vat = x.vat_total;
+  let total = x.total_with_vat;
+  if(total==null && base!=null && vat!=null) total = r2(base+vat);
+  const warnings = [...(x.warnings||[])];
+  if(base!=null && vat!=null && total!=null && Math.abs(base+vat-total) > 0.02) warnings.push(`Сума не сходиться: ${fmtNum(base)} + ${fmtNum(vat)} ≠ ${fmtNum(total)}`);
+  if(x.currency && x.currency.toUpperCase()!=="EUR") warnings.push(`Валюта документа: ${x.currency}`);
+  const catId = known?.category_id || x.category_id || 1;
+  item.warnings = warnings;
+  item.extracted = x;
+  item.form = {
+    obdobie: $("#period").value,
+    category_id: state.categories.some(c=>c.id===catId) ? catId : 1,
+    payKind: isCash ? "cash" : "fa",
+    datum: x.issue_date || x.delivery_date || "",
+    datum_splatnosti: x.due_date || "",
+    dodavatel: known?.name || x.supplier?.name || "",
+    ico: ico || "",
+    vs: x.variable_symbol || x.invoice_number || "",
+    cislo_dokladu: x.invoice_number || "",
+    bez_dph: base ?? "",
+    dph: vat ?? "",
+    celkom: total ?? "",
+    uhrada: isCash ? (x.issue_date || "") : "",
+    poznamka: "",
+    mena: (x.currency || "EUR").toUpperCase(),
+    article_id: known?.article_id || (artById(x.article_id) ? x.article_id : ""),
+    prevadzka: known?.prevadzka || (state.prevadzky.includes(x.prevadzka) ? x.prevadzka : ""),
+    specifikacia: x.specifikacia || known?.specifikacia || "",
+    manazer: state.manazer,
+    cfz: state.cfz,
+  };
+  if(x.final_recipient) warnings.push(`Konečný príjemca na doklade: ${x.final_recipient}`);
+  if(!known?.category_id){ const c = catForPrev(item.form.prevadzka); if(c) item.form.category_id = c; }
+  if(item.form.prevadzka==="Admin" && !item.form.poznamka) item.form.poznamka = "admin";
+  item.knownSupplier = !!known;
+}
+
+async function checkDup(item){
+  const f = item.form; item.dup = null;
+  if(!f?.vs) return;
+  let q = sb.from("inv_invoices").select("id, obdobie, dodavatel, vs, celkom").eq("vs", f.vs);
+  if(f.ico) q = q.eq("ico", f.ico);
+  const { data } = await q.limit(1);
+  if(data?.length) item.dup = data[0];
+}
+
+function readForm(item, card){
+  const f = item.form;
+  for (const el of $$("[data-k]", card)) f[el.dataset.k] = el.value;
+  f.category_id = Number(f.category_id);
+}
+
+function renderQueue(){
+  const q = $("#queue");
+  $("#saveAllBtn").classList.toggle("hidden", !state.queue.some(i=>i.status==="ready"));
+  q.innerHTML = state.queue.map(item => {
+    const st = { wait:["wait","В черзі"], work:["wait",'<span class="spin"></span> Розпізнаю…'], ready:["ok","Перевірте і збережіть"], error:["err","Помилка"], saving:["wait",'<span class="spin"></span> Зберігаю…'] }[item.status];
+    const prev = item.previewUrl
+      ? (item.mediaType==="application/pdf"
+          ? `<a class="pdfbox" href="${item.previewUrl}" target="_blank" rel="noopener">📄 Відкрити PDF</a>`
+          : `<img class="preview" src="${item.previewUrl}" alt="" data-zoom="${item.id}">`)
+      : `<div class="pdfbox muted">…</div>`;
+    let body = "";
+    if(item.status==="error"){
+      body = `<div style="padding:0 14px 14px"><div class="errbox">${esc(item.error)}</div><div class="row"><button class="btn" data-retry="${item.id}">Спробувати ще раз</button><button class="btn" data-drop="${item.id}">Прибрати</button></div></div>`;
+    } else if(item.form){
+      const f = item.form;
+      const cats = state.categories.map(c=>`<option value="${c.id}" ${c.id==f.category_id?"selected":""}>${esc(c.name)}</option>`).join("");
+      body = `<div class="card-b"><div>${prev}</div><div>
+        ${item.warnings.length?`<div class="warns">⚠ Зверніть увагу:<ul>${item.warnings.map(w=>`<li>${esc(w)}</li>`).join("")}</ul></div>`:""}
+        ${item.dup?`<div class="errbox">Можливий дублікат: ${esc(item.dup.dodavatel)}, VS ${esc(item.dup.vs)}, ${fmtNum(item.dup.celkom)} € вже є в обліку (${esc(item.dup.obdobie)}).</div>`:""}
+        <div class="grid">
+          <label class="f">Evidencia (таблиця)<select data-k="category_id">${cats}</select></label>
+          <label class="f">Obdobie<input type="month" data-k="obdobie" value="${esc(f.obdobie)}"></label>
+          <label class="f">Тип оплати<select data-k="payKind"><option value="fa" ${f.payKind==="fa"?"selected":""}>FA (переказ)</option><option value="cash" ${f.payKind==="cash"?"selected":""}>Cash (готівка/картка)</option></select></label>
+          <label class="f">Dátum<input type="date" data-k="datum" value="${esc(f.datum)}"></label>
+          <label class="f w2">Dodávateľ ${item.knownSupplier?'<span class="pill ok">відомий</span>':''}<input data-k="dodavatel" value="${esc(f.dodavatel)}"></label>
+          <label class="f">IČO<input data-k="ico" value="${esc(f.ico)}" inputmode="numeric"></label>
+          <label class="f">VS<input data-k="vs" value="${esc(f.vs)}"></label>
+          <label class="f">Suma bez DPH<input data-k="bez_dph" value="${esc(f.bez_dph)}" inputmode="decimal"></label>
+          <label class="f">DPH<input data-k="dph" value="${esc(f.dph)}" inputmode="decimal"></label>
+          <label class="f">Celkom<input data-k="celkom" value="${esc(f.celkom)}" inputmode="decimal"></label>
+          <label class="f">Splatnosť<input type="date" data-k="datum_splatnosti" value="${esc(f.datum_splatnosti)}"></label>
+          <label class="f">Úhrada<input type="date" data-k="uhrada" value="${esc(f.uhrada)}"></label>
+          <label class="f">Číslo dokladu<input data-k="cislo_dokladu" value="${esc(f.cislo_dokladu)}"></label>
+          <label class="f w2">Poznámka<input data-k="poznamka" value="${esc(f.poznamka)}"></label>
+        </div>
+        <h3>Register platieb</h3>
+        <div class="grid">
+          <label class="f">Prevádzka<select data-k="prevadzka">${prevOptions(f.prevadzka)}</select></label>
+          <label class="f w2">Článok (druh platby / položka)<select data-k="article_id">${articleOptions(f.article_id)}</select></label>
+          <label class="f">Manažér<input data-k="manazer" value="${esc(f.manazer)}"></label>
+          <label class="f w2">Špecifikácia<input data-k="specifikacia" value="${esc(f.specifikacia)}"></label>
+          <label class="f w2">Centrum fin. zodpovednosti<input data-k="cfz" value="${esc(f.cfz)}"></label>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn primary" data-save="${item.id}" ${item.status==="saving"?"disabled":""}>Зберегти в таблицю</button>
+          <button class="btn danger" data-drop="${item.id}">Відкинути</button>
+        </div>
+      </div></div>`;
+    } else {
+      body = `<div class="card-b"><div>${prev}</div><div class="muted">Claude читає документ… зазвичай 10–30 секунд.</div></div>`;
+    }
+    return `<div class="card" data-card="${item.id}"><div class="card-h"><span class="name">${esc(item.file.name || "Фото")}</span><span class="pill ${st[0]}">${st[1]}</span></div>${body}</div>`;
+  }).join("");
+}
+
+$("#queue").addEventListener("click", async e => {
+  const t = e.target.closest("[data-save],[data-drop],[data-retry],[data-zoom]"); if(!t) return;
+  const find = id => state.queue.find(i=>i.id==id);
+  if(t.dataset.zoom){ const it=find(t.dataset.zoom); openDialog(it.file.name, `<img src="${it.previewUrl}" style="width:100%">`); return; }
+  if(t.dataset.retry){ const it=find(t.dataset.retry); it.error=null; runItem(it); return; }
+  if(t.dataset.drop){
+    const it=find(t.dataset.drop);
+    if(it.path) sb.storage.from(BUCKET).remove([it.path]);
+    state.queue = state.queue.filter(i=>i!==it); renderQueue(); return;
+  }
+  if(t.dataset.save){ const it=find(t.dataset.save); readForm(it, t.closest("[data-card]")); await saveItem(it); renderQueue(); }
+});
+$("#queue").addEventListener("change", e => {
+  if(e.target.dataset.k!=="prevadzka") return;
+  const c = catForPrev(e.target.value); if(!c) return;
+  const sel = e.target.closest("[data-card]").querySelector('[data-k="category_id"]'); sel.value = String(c);
+  sel.dispatchEvent(new Event("input", { bubbles:true }));
+});
+$("#queue").addEventListener("input", e => {
+  // зберігаємо введене, щоб перерендер не стирав правки
+  const card = e.target.closest("[data-card]"); if(!card) return;
+  const it = state.queue.find(i=>i.id==card.dataset.card); if(it?.form) readForm(it, card);
+});
+
+$("#saveAllBtn").onclick = async () => {
+  for (const card of $$("[data-card]")){ const it=state.queue.find(i=>i.id==card.dataset.card); if(it?.status==="ready") readForm(it, card); }
+  const ready = state.queue.filter(i=>i.status==="ready");
+  for (const it of ready) await saveItem(it);
+  renderQueue();
+};
+
+async function saveItem(item){
+  const f = item.form;
+  if(!f.dodavatel.trim()){ toast("Заповніть постачальника"); return; }
+  if(!/^\d{4}-\d{2}$/.test(f.obdobie)){ toast("Вкажіть obdobie"); return; }
+  item.status = "saving"; renderQueue();
+  try{
+    const ico = f.ico.replace(/\D/g,"") || null;
+    const x = item.extracted || {};
+    // постачальник: запам'ятовуємо таблицю за IČO
+    let supplierId = null;
+    if(ico){
+      const payload = { name:f.dodavatel.trim(), ico, category_id:f.category_id,
+        dic:x.supplier?.dic||null, ic_dph:x.supplier?.ic_dph||null, address:x.supplier?.address||null, iban:x.supplier?.iban||null };
+      const mem = { category_id:f.category_id, name:payload.name, article_id:f.article_id?+f.article_id:null, prevadzka:f.prevadzka||null };
+      const existing = state.suppliers.find(s=>s.ico===ico);
+      if(existing){
+        const { error } = await sb.from("inv_suppliers").update(mem).eq("id", existing.id);
+        if(error) throw error;
+        Object.assign(existing, mem); supplierId = existing.id;
+      } else {
+        const { data, error } = await sb.from("inv_suppliers").insert({ ...payload, ...mem }).select().single();
+        if(error) throw error;
+        state.suppliers.push(data); supplierId = data.id;
+      }
+    }
+    const bez = num(f.bez_dph);
+    const row = {
+      obdobie:f.obdobie, category_id:f.category_id, doc_type:x.doc_type||"faktura", payment_method:x.payment_method||null,
+      datum:f.datum||null, datum_splatnosti:f.datum_splatnosti||null, supplier_id:supplierId,
+      dodavatel:f.dodavatel.trim(), ico, vs:f.vs.trim()||null, cislo_dokladu:f.cislo_dokladu.trim()||null,
+      suma_cash_bez_dph: f.payKind==="cash" ? bez : null,
+      suma_fa_bez_dph: f.payKind==="fa" ? bez : null,
+      dph:num(f.dph), celkom:num(f.celkom), mena:f.mena||"EUR", uhrada:f.uhrada||null,
+      poznamka:f.poznamka.trim()||null, file_path:item.path, extracted:item.extracted||null,
+      prevadzka:f.prevadzka||null, article_id:f.article_id?+f.article_id:null, manazer:f.manazer.trim()||null,
+      specifikacia:f.specifikacia.trim()||null, cfz:f.cfz.trim()||null,
+    };
+    const { error } = await sb.from("inv_invoices").insert(row);
+    if(error) throw error;
+    state.queue = state.queue.filter(i=>i!==item);
+    toast(`Збережено: ${row.dodavatel} → ${catName(row.category_id)}`);
+    if(row.obdobie === $("#period").value) loadInvoices();
+  } catch(e){
+    item.status = "ready"; toast("Помилка збереження: " + (e.message||e), 5000);
+  }
+}
+
+/* ================= TABLE ================= */
+function renderCatTabs(){
+  $("#catTabs").innerHTML = state.categories.map(c=>`<button data-cat="${c.id}" class="${c.id===state.tableCat?"on":""}">${esc(c.name)}</button>`).join("");
+}
+$("#catTabs").onclick = e => { const b=e.target.closest("[data-cat]"); if(!b) return; state.tableCat=+b.dataset.cat; renderCatTabs(); renderTable(); };
+
+function sheetTitle(catId, period){
+  const [y,m] = period.split("-");
+  return `evidencia vydavkov ${state.prevadzka} ${catName(catId).toLowerCase()} ${m}/${y.slice(2)}`.replace(/\s+/g," ");
+}
+
+function renderTable(){
+  const rows = state.invoices.filter(r=>r.category_id===state.tableCat);
+  $("#tableTitle").textContent = sheetTitle(state.tableCat, $("#period").value);
+  const sum = k => r2(rows.reduce((a,r)=>a+(Number(r[k])||0),0));
+  $("#grid").innerHTML = `<thead><tr>
+      <th><input type="checkbox" id="chkAll"></th><th>dátum</th><th>dodávateľ</th><th>VS</th>
+      <th class="n">suma cash bez DPH</th><th class="n">suma FA bez DPH</th><th class="n">dph</th><th class="n">celkom</th>
+      <th>úhrada</th><th>prevádzka</th><th>druh platby / položka</th><th>špecifikácia</th><th>poznámka</th><th></th></tr></thead>
+    <tbody>${rows.map(r=>`<tr data-id="${r.id}">
+      <td><input type="checkbox" class="chk" value="${r.id}"></td>
+      <td>${fmtDate(r.datum)}</td><td>${esc(r.dodavatel)}</td><td>${esc(r.vs)}</td>
+      <td class="n cash">${fmtNum(r.suma_cash_bez_dph)}</td><td class="n">${fmtNum(r.suma_fa_bez_dph)}</td>
+      <td class="n">${fmtNum(r.dph)}</td><td class="n"><b>${fmtNum(r.celkom)}</b></td>
+      <td><input type="date" value="${r.uhrada||""}" data-uhrada="${r.id}"></td>
+      <td>${esc(r.prevadzka)}</td>
+      <td class="small">${(()=>{ const p=artParts(r.article_id); return p.type ? esc(`${p.type} / ${p.item}${p.add?" / "+p.add:""}`) : '<span class="muted">—</span>'; })()}</td>
+      <td class="small">${esc(r.specifikacia)}</td>
+      <td>${esc(r.poznamka)}</td>
+      <td>${r.file_path?`<button class="iconbtn" title="Скан" data-scan="${r.id}">📎</button>`:""}<button class="iconbtn" title="Редагувати" data-edit="${r.id}">✎</button><button class="iconbtn" title="Видалити" data-del="${r.id}">🗑</button></td>
+    </tr>`).join("")}
+    ${rows.length?`<tr class="total"><td></td><td colspan="3">Spolu (${rows.length})</td><td class="n">${fmtNum(sum("suma_cash_bez_dph"))}</td><td class="n">${fmtNum(sum("suma_fa_bez_dph"))}</td><td class="n">${fmtNum(sum("dph"))}</td><td class="n">${fmtNum(sum("celkom"))}</td><td colspan="6"></td></tr>`:""}
+    </tbody>`;
+  $("#tableEmpty").textContent = rows.length ? "" : "У цій таблиці за вибраний місяць ще немає записів.";
+  $("#chkAll").onchange = e => $$(".chk").forEach(c=>c.checked=e.target.checked);
+}
+
+$("#grid").addEventListener("change", async e => {
+  const id = e.target.dataset.uhrada; if(!id) return;
+  const { error } = await sb.from("inv_invoices").update({ uhrada: e.target.value || null }).eq("id", id);
+  if(error) toast("Помилка: "+error.message); else { state.invoices.find(r=>r.id==id).uhrada = e.target.value||null; toast("Úhrada збережена"); }
+});
+$("#grid").addEventListener("click", async e => {
+  const t = e.target.closest("[data-del],[data-scan],[data-edit]"); if(!t) return;
+  if(t.dataset.del){
+    const r = state.invoices.find(x=>x.id==t.dataset.del);
+    if(!confirm(`Видалити ${r.dodavatel}, VS ${r.vs||""}?`)) return;
+    const { error } = await sb.from("inv_invoices").delete().eq("id", r.id);
+    if(error) return toast("Помилка: "+error.message);
+    if(r.file_path) await sb.storage.from(BUCKET).remove([r.file_path]);
+    loadInvoices();
+  }
+  if(t.dataset.scan){
+    const r = state.invoices.find(x=>x.id==t.dataset.scan);
+    const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(r.file_path, 600);
+    if(error) return toast("Помилка: "+error.message);
+    if(r.file_path.endsWith(".pdf")) window.open(data.signedUrl, "_blank", "noopener");
+    else openDialog(`${r.dodavatel} · ${r.vs||""}`, `<img src="${data.signedUrl}" style="width:100%">`);
+  }
+  if(t.dataset.edit) editRow(state.invoices.find(x=>x.id==t.dataset.edit));
+});
+
+function editRow(r){
+  const cats = state.categories.map(c=>`<option value="${c.id}" ${c.id===r.category_id?"selected":""}>${esc(c.name)}</option>`).join("");
+  const cash = r.suma_cash_bez_dph!=null;
+  openDialog("Редагування", `<form id="editForm"><div class="grid">
+    <label class="f">Evidencia (таблиця)<select name="category_id">${cats}</select></label>
+    <label class="f">Obdobie<input type="month" name="obdobie" value="${esc(r.obdobie)}"></label>
+    <label class="f">Тип оплати<select name="payKind"><option value="fa" ${!cash?"selected":""}>FA</option><option value="cash" ${cash?"selected":""}>Cash</option></select></label>
+    <label class="f">Dátum<input type="date" name="datum" value="${esc(r.datum||"")}"></label>
+    <label class="f w2">Dodávateľ<input name="dodavatel" value="${esc(r.dodavatel)}"></label>
+    <label class="f">IČO<input name="ico" value="${esc(r.ico||"")}"></label>
+    <label class="f">VS<input name="vs" value="${esc(r.vs||"")}"></label>
+    <label class="f">Suma bez DPH<input name="bez" value="${esc(r.suma_cash_bez_dph ?? r.suma_fa_bez_dph ?? "")}"></label>
+    <label class="f">DPH<input name="dph" value="${esc(r.dph??"")}"></label>
+    <label class="f">Celkom<input name="celkom" value="${esc(r.celkom??"")}"></label>
+    <label class="f">Úhrada<input type="date" name="uhrada" value="${esc(r.uhrada||"")}"></label>
+    <label class="f w2">Poznámka<input name="poznamka" value="${esc(r.poznamka||"")}"></label>
+    <label class="f">Prevádzka<select name="prevadzka">${prevOptions(r.prevadzka||"")}</select></label>
+    <label class="f w2">Článok<select name="article_id">${articleOptions(r.article_id)}</select></label>
+    <label class="f">Manažér<input name="manazer" value="${esc(r.manazer||"")}"></label>
+    <label class="f w2">Špecifikácia<input name="specifikacia" value="${esc(r.specifikacia||"")}"></label>
+    <label class="f w2">Centrum fin. zodpovednosti<input name="cfz" value="${esc(r.cfz||"")}"></label>
+  </div><div class="row" style="margin-top:12px"><button class="btn primary">Зберегти</button></div></form>`);
+  $("#editForm").onsubmit = async e => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    const bez = num(f.bez);
+    const upd = { category_id:+f.category_id, obdobie:f.obdobie, datum:f.datum||null, dodavatel:f.dodavatel.trim(), ico:f.ico.replace(/\D/g,"")||null,
+      vs:f.vs.trim()||null, suma_cash_bez_dph:f.payKind==="cash"?bez:null, suma_fa_bez_dph:f.payKind==="fa"?bez:null,
+      dph:num(f.dph), celkom:num(f.celkom), uhrada:f.uhrada||null, poznamka:f.poznamka.trim()||null,
+      prevadzka:f.prevadzka||null, article_id:f.article_id?+f.article_id:null, manazer:f.manazer.trim()||null,
+      specifikacia:f.specifikacia.trim()||null, cfz:f.cfz.trim()||null };
+    const { error } = await sb.from("inv_invoices").update(upd).eq("id", r.id);
+    if(error) return toast("Помилка: "+error.message);
+    // запам'ятати виправлення для постачальника
+    if(upd.ico) await sb.from("inv_suppliers").update({ category_id:upd.category_id, article_id:upd.article_id, prevadzka:upd.prevadzka }).eq("ico", upd.ico);
+    dlg.close(); await loadRefs(); loadInvoices();
+  };
+}
+
+const checkedIds = () => $$(".chk:checked").map(c=>+c.value);
+$("#bulkPayBtn").onclick = async () => {
+  const ids = checkedIds(); if(!ids.length) return toast("Позначте рядки");
+  const d = $("#bulkDate").value; if(!d) return toast("Виберіть дату úhrady");
+  const { error } = await sb.from("inv_invoices").update({ uhrada:d }).in("id", ids);
+  if(error) return toast("Помилка: "+error.message);
+  toast(`Úhrada ${fmtDate(d)} → ${ids.length} рядк.`); loadInvoices();
+};
+$("#bulkMoveBtn").onclick = () => {
+  const ids = checkedIds(); if(!ids.length) return toast("Позначте рядки");
+  openDialog("Перенести в таблицю", state.categories.filter(c=>c.id!==state.tableCat).map(c=>`<button class="btn" data-move="${c.id}" style="margin:4px">${esc(c.name)}</button>`).join(""));
+  $$("[data-move]").forEach(b => b.onclick = async () => {
+    const { error } = await sb.from("inv_invoices").update({ category_id:+b.dataset.move }).in("id", ids);
+    if(error) return toast("Помилка: "+error.message);
+    dlg.close(); loadInvoices();
+  });
+};
+
+function openDialog(title, html){ $("#dlgTitle").textContent = title; $("#dlgBody").innerHTML = html; dlg.showModal(); }
+
+/* ================= EXCEL EXPORT ================= */
+const toDate = iso => { if(!iso) return null; const [y,m,d] = iso.split("-").map(Number); return new Date(Date.UTC(y,m-1,d)); };
+
+function addSheet(wb, sheetName, title, rows){
+  const ws = wb.addWorksheet(sheetName.slice(0,31), { views:[{ state:"frozen", ySplit:2 }] });
+  const headers = ["dátum","dodávateľ","VS","suma cash bez DPH","suma FA bez DPH","dph","celkom","úhrada","poznámka"];
+  ws.columns = [ {width:12},{width:32},{width:15},{width:17},{width:17},{width:11},{width:12},{width:12},{width:22} ];
+  ws.mergeCells("A1:I1");
+  ws.getCell("A1").value = title;
+  ws.getCell("A1").alignment = { horizontal:"center" };
+  ws.getCell("A1").font = { size:13, bold:true };
+  const thin = { style:"thin", color:{argb:"FF9AA5A0"} };
+  const border = { top:thin, left:thin, bottom:thin, right:thin };
+  const hr = ws.getRow(2); hr.values = headers;
+  hr.eachCell(c => { c.font={bold:true}; c.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFDDE7E1"}}; c.border=border; c.alignment={horizontal:"center",vertical:"middle",wrapText:true}; });
+  hr.height = 30;
+  rows.forEach(r => {
+    const row = ws.addRow([ toDate(r.datum), r.dodavatel, r.vs ?? "", r.suma_cash_bez_dph!=null?Number(r.suma_cash_bez_dph):null,
+      r.suma_fa_bez_dph!=null?Number(r.suma_fa_bez_dph):null, r.dph!=null?Number(r.dph):null, r.celkom!=null?Number(r.celkom):null,
+      toDate(r.uhrada), r.poznamka ?? "" ]);
+    row.eachCell({ includeEmpty:true }, (c, col) => { if(col<=9) c.border = border; });
+  });
+  const first = 3, last = 2 + rows.length;
+  for (const col of ["A","H"]) ws.getColumn(col).numFmt = "d.m.yyyy";
+  for (const col of ["D","E","F","G"]) ws.getColumn(col).numFmt = "#,##0.00";
+  ws.getCell("C1").numFmt = "@";
+  for (let i=first; i<=Math.max(last, first+9); i++) ws.getCell(`D${i}`).fill = {type:"pattern",pattern:"solid",fgColor:{argb:"FFDCE9F7"}};
+  if(rows.length){
+    const t = ws.getRow(last+1);
+    t.getCell(2).value = "Spolu";
+    for (const col of ["D","E","F","G"]) t.getCell(col).value = { formula:`SUM(${col}${first}:${col}${last})` };
+    t.eachCell(c => { c.font={bold:true}; c.border={top:{style:"medium"}}; });
+  }
+  ws.autoFilter = { from:"A2", to:`I${Math.max(last,2)}` };
+  ws.getColumn("G").font = { bold:true };
+  ws.getCell("G2").font = { bold:true };
+  return ws;
+}
+
+async function downloadWb(wb, filename){
+  const buf = await wb.xlsx.writeBuffer();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([buf], { type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  a.download = filename; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 2000);
+}
+
+$("#exportBtn").onclick = async () => {
+  const period = $("#period").value; await loadInvoices();
+  const wb = new ExcelJS.Workbook(); wb.creator = "Evidencia výdavkov";
+  for (const c of state.categories) addSheet(wb, c.name, sheetTitle(c.id, period), state.invoices.filter(r=>r.category_id===c.id));
+  const [y,m] = period.split("-");
+  await downloadWb(wb, `evidencia vydavkov ${m}.${y}.xlsx`);
+};
+
+$("#exportAllBtn").onclick = async () => {
+  // Окремий аркуш на кожну таблицю і кожен місяць (як у вашому файлі: 11.2026, 12.2026…)
+  const { data, error } = await sb.from("inv_invoices").select("*").order("obdobie").order("id");
+  if(error) return toast("Помилка: "+error.message);
+  const wb = new ExcelJS.Workbook();
+  const periods = [...new Set(data.map(r=>r.obdobie))];
+  for (const c of state.categories) for (const p of periods){
+    const rows = data.filter(r=>r.category_id===c.id && r.obdobie===p); if(!rows.length) continue;
+    const [y,m] = p.split("-");
+    addSheet(wb, `${c.name} ${m}.${y}`, sheetTitle(c.id, p), rows);
+  }
+  if(!wb.worksheets.length) return toast("Ще немає даних");
+  await downloadWb(wb, "evidencia vydavkov - vsetko.xlsx");
+};
+
+/* ================= REGISTER PLATIEB ================= */
+const PREV_COLORS = { "slnečnice":"FFFFFF00", "nivy":"FFBDD7EE", "nivy/slnečnice":"FFA9D08E", "nitra":"FFF8CBAD",
+  "nitra promenáda":"FFF8CBAD", "nitra/promenáda":"FFF8CBAD", "nitra centrálna kuchyňa":"FFFCE4D6", "admin":"FFE06666" };
+const prevColor = p => { const k = String(p||"").toLowerCase(); return PREV_COLORS[k] || (k.startsWith("nitra") ? "FFF8CBAD" : null); };
+
+function buildRegisterSheet(wb, sheetName, rows){
+  const ws = wb.addWorksheet(sheetName.slice(0,31), { views:[{ state:"frozen", ySplit:1 }] });
+  const headers = ["Data","Prevadzka","Partner","č. faktúry","Suma bez DPH","s DPH","Mena","Centrum finančnej zodpovednosti","Type of Payment/Druh platby","Item / položka","Item (additionaly)","Manažér","Špecifikácia"];
+  ws.columns = [ {width:11},{width:16},{width:32},{width:15},{width:12},{width:12},{width:7},{width:20},{width:24},{width:24},{width:18},{width:11},{width:45} ];
+  const thin = { style:"thin", color:{argb:"FF7F7F7F"} };
+  const border = { top:thin, left:thin, bottom:thin, right:thin };
+  const hr = ws.getRow(1); hr.values = headers; hr.height = 32;
+  hr.eachCell(c => { c.font={bold:true}; c.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFB4C6E7"}}; c.border=border; c.alignment={horizontal:"center",vertical:"middle",wrapText:true}; });
+
+  const addInvoice = r => {
+    const p = artParts(r.article_id);
+    const bez = r.suma_fa_bez_dph ?? r.suma_cash_bez_dph;
+    const row = ws.addRow([ toDate(r.datum), r.prevadzka||"", r.dodavatel, r.cislo_dokladu || r.vs || "",
+      bez!=null?Number(bez):null, r.celkom!=null?Number(r.celkom):null, (r.mena||"EUR").toLowerCase(),
+      r.cfz || state.cfz, p.type, p.item, p.add, r.manazer || "", r.specifikacia || r.poznamka || "" ]);
+    row.eachCell({ includeEmpty:true }, (c, col) => { if(col<=13) c.border = border; });
+    row.getCell(6).font = { bold:true };
+    const col = prevColor(r.prevadzka);
+    if(col) row.getCell(2).fill = {type:"pattern",pattern:"solid",fgColor:{argb:col}};
+    if(String(r.prevadzka||"").toLowerCase()==="admin")
+      for (let i=2;i<=6;i++) row.getCell(i).fill = {type:"pattern",pattern:"solid",fgColor:{argb:"FFE06666"}};
+  };
+
+  // спершу неоплачені, далі блоки за датою úhrady (найновіші зверху)
+  const unpaid = rows.filter(r=>!r.uhrada);
+  const paid = rows.filter(r=>r.uhrada);
+  unpaid.forEach(addInvoice);
+  const dates = [...new Set(paid.map(r=>r.uhrada))].sort().reverse();
+  for (const d of dates){
+    const h = ws.addRow([]); const n = h.number;
+    ws.mergeCells(`A${n}:M${n}`);
+    h.getCell(1).value = `${state.firma} ${fmtDate(d).split(".").map((x,i)=>i<2?x.padStart(2,"0"):x).join(".")}`;
+    h.getCell(1).font = { bold:true };
+    h.getCell(1).fill = {type:"pattern",pattern:"solid",fgColor:{argb:"FFF4B183"}};
+    h.getCell(1).alignment = { horizontal:"left", indent:10 };
+    paid.filter(r=>r.uhrada===d).forEach(addInvoice);
+  }
+  ws.getColumn(1).numFmt = "d.m.yyyy";
+  for (const c of [5,6]) ws.getColumn(c).numFmt = "0.00";
+  ws.autoFilter = { from:"A1", to:`M${Math.max(ws.rowCount,1)}` };
+  return ws;
+}
+
+$("#exportRegBtn").onclick = async () => {
+  // Неоплачені + оплачені з датою úhrady у вибраному році
+  const period = $("#period").value; const [y,m] = period.split("-").map(Number);
+  // як у вашому файлі «register platieb 2026»: увесь рік одним аркушем
+  const from = `${y}-01-01`, to = `${y+1}-01-01`;
+  const { data, error } = await sb.from("inv_invoices").select("*")
+    .or(`uhrada.is.null,and(uhrada.gte.${from},uhrada.lt.${to})`).order("id");
+  if(error) return toast("Помилка: "+error.message);
+  if(!data.length) return toast("Немає записів для реєстру");
+  const wb = new ExcelJS.Workbook(); wb.creator = "Evidencia výdavkov";
+  const today = new Date(); const dd = `${String(today.getDate()).padStart(2,"0")}.${String(today.getMonth()+1).padStart(2,"0")}.${today.getFullYear()}`;
+  buildRegisterSheet(wb, dd, data);
+  // довідник статей як у вашому файлі
+  const dir = wb.addWorksheet("Directory");
+  dir.columns = [{width:70},{width:30}];
+  dir.addRow(["Článok","ЦФО"]).font = { bold:true };
+  let lastGrp = null;
+  for (const a of state.articles){
+    if(a.grp!==lastGrp){ dir.addRow([a.grp]).font = { bold:true }; lastGrp = a.grp; }
+    const r = dir.addRow([(a.parent?"        - ":"    ") + a.name]);
+    if(a.parent) r.getCell(1).font = { italic:true, color:{argb:"FF2F5597"} };
+  }
+  await downloadWb(wb, `${state.firma} register platieb ${y}.xlsx`);
+};
+
+/* ================= SETTINGS ================= */
+function renderSettings(){
+  $("#catEdit").innerHTML = state.categories.map(c=>`<div class="grid" style="margin-bottom:8px">
+    <label class="f">Таблиця ${c.id}<input data-cname="${c.id}" value="${esc(c.name)}"></label>
+    <label class="f" style="grid-column:span 3">Що сюди входить (підказка для Claude)<input data-chint="${c.id}" value="${esc(c.hint)}"></label></div>`).join("");
+  $("#prevadzka").value = state.prevadzka;
+  $("#setPrevadzky").value = state.prevadzky.join(", ");
+  $("#setCfz").value = state.cfz;
+  $("#setManazer").value = state.manazer;
+  $("#setFirma").value = state.firma;
+  $("#supGrid").innerHTML = `<thead><tr><th>Dodávateľ</th><th>IČO</th><th>IČ DPH</th><th>IBAN</th><th>Таблиця</th></tr></thead><tbody>${
+    state.suppliers.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.ico)}</td><td>${esc(s.ic_dph||"")}</td><td>${esc(s.iban||"")}</td>
+    <td><select class="inp" style="padding:4px" data-supcat="${s.id}">${state.categories.map(c=>`<option value="${c.id}" ${c.id===s.category_id?"selected":""}>${esc(c.name)}</option>`).join("")}</select></td></tr>`).join("")
+    || `<tr><td colspan="5" class="muted">Постачальники з'являться після першого збереження.</td></tr>`}</tbody>`;
+  $("#addMemberRow").classList.toggle("hidden", !state.isAdmin);
+  renderMembers();
+}
+$("#supGrid").addEventListener("change", async e => {
+  const id = e.target.dataset.supcat; if(!id) return;
+  const { error } = await sb.from("inv_suppliers").update({ category_id:+e.target.value }).eq("id", id);
+  if(error) toast("Помилка: "+error.message); else { state.suppliers.find(s=>s.id==id).category_id = +e.target.value; toast("Збережено"); }
+});
+$("#saveCatsBtn").onclick = async () => {
+  for (const c of state.categories){
+    const name = $(`[data-cname="${c.id}"]`).value.trim() || c.name, hint = $(`[data-chint="${c.id}"]`).value.trim();
+    const { error } = await sb.from("inv_categories").update({ name, hint }).eq("id", c.id);
+    if(error) return toast("Помилка: "+error.message);
+  }
+  const prevList = $("#setPrevadzky").value.split(",").map(s=>s.trim()).filter(Boolean);
+  const { error } = await sb.from("inv_settings").upsert([
+    { key:"prevadzka", value:$("#prevadzka").value.trim() },
+    { key:"prevadzky", value:JSON.stringify(prevList) },
+    { key:"cfz", value:$("#setCfz").value.trim() },
+    { key:"manazer", value:$("#setManazer").value.trim() },
+    { key:"firma", value:$("#setFirma").value.trim() || "S7 s.r.o." },
+  ]);
+  if(error) return toast("Помилка: "+error.message);
+  await loadRefs(); renderTable(); toast("Збережено");
+};
+async function renderMembers(){
+  const { data } = await sb.rpc("inv_list_members");
+  $("#members").innerHTML = (data||[]).map(m=>`<div class="row" style="padding:4px 0">${esc(m.email)} <span class="pill">${m.role==="admin"?"адмін":"користувач"}</span>
+    ${state.isAdmin && m.user_id!==state.user.id?`<button class="iconbtn" data-rm="${m.user_id}">✕</button>`:""}</div>`).join("");
+  $$("[data-rm]").forEach(b => b.onclick = async () => { if(!confirm("Забрати доступ?")) return; await sb.rpc("inv_remove_member",{p_user:b.dataset.rm}); renderMembers(); });
+}
+$("#addMemberBtn").onclick = async () => {
+  const { data, error } = await sb.rpc("inv_add_member", { p_email:$("#memberEmail").value });
+  if(error) return toast("Помилка: "+error.message);
+  toast(data==="ok" ? "Додано" : "Користувача не знайдено — нехай спершу зареєструється");
+  $("#memberEmail").value=""; renderMembers();
+};
+</script>
+</body>
+</html>
