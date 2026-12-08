@@ -171,6 +171,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
       <div class="row small" style="margin-bottom:8px" id="bulkBar">
         <span class="muted">Позначені:</span>
         <input type="date" id="bulkDate" class="inp" style="width:auto;padding:5px 8px">
+        <button class="btn" id="pickDueBtn" title="Позначає всі неоплачені фактури зі splatnosťou до суботи тижня платби">Вибрати фактури тижня</button>
         <button class="btn" id="bulkPayBtn" title="Позначені фактури потраплять у блок «S7 s.r.o. дата» (платби зазвичай у середу)">Додати в платбу</button>
         <button class="btn" id="bulkMoveBtn">Перенести в іншу таблицю</button>
       </div>
@@ -273,6 +274,9 @@ function findSupplier(ico, name){
   const k = nameKey(name); if(k.length<3) return null;
   return state.suppliers.find(s=>nameKey(s.name)===k) || null;
 }
+// platba v stredu W zahŕňa faktúry so splatnosťou do soboty toho týždňa (W + 3 dni), napr. 9.12. -> do 12.12.
+const dueLimit = wed => { if(!wed) return null; const d = new Date(wed+"T12:00:00"); d.setDate(d.getDate()+3); return d.toISOString().slice(0,10); };
+const inPayment = (r, wed) => { const lim = dueLimit(wed); return !r.uhrada && (!r.datum_splatnosti || !lim || r.datum_splatnosti <= lim); };
 // najbližšia streda (platby sa robia v stredu)
 const nextWednesday = () => { const d=new Date(); d.setDate(d.getDate()+((3-d.getDay()+7)%7)); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
 function articleOptions(sel){
@@ -699,14 +703,14 @@ function renderRegister(){
   const line = (r, first, d) => { const p = regJK(r);
     return `<tr data-id="${r.id}">
       <td><input type="checkbox" class="chk" value="${r.id}"></td>
-      <td>${first && d ? fmtDate(d) : ""}</td><td style="${PREV_CSS(r.prevadzka)}">${esc(r.prevadzka||"")}</td>
+      <td>${first && d ? fmtDate(d) : !r.uhrada && r.datum_splatnosti ? `<span class="small" style="color:${inPayment(r,$("#bulkDate").value)?"var(--err)":"var(--muted)"}" title="splatnosť">spl. ${fmtDate(r.datum_splatnosti)}</span>` : ""}</td><td style="${PREV_CSS(r.prevadzka)}">${esc(r.prevadzka||"")}</td>
       <td>${esc(cleanName(r.dodavatel))}</td><td>${esc(r.cislo_dokladu||r.vs||"")}</td>
       <td class="n">${fmtNum(regBez(r))}</td><td class="n"><b>${fmtNum(r.celkom)}</b></td><td>${esc((r.mena||"EUR").toLowerCase())}</td>
       <td>${esc(r.cfz||state.cfz)}</td><td>${esc(p.type)}</td><td>${esc(p.item)}</td><td>${esc(r.item_additional||"")}</td>
       <td>${esc(r.manazer||"")}</td><td class="small">${esc(r.specifikacia||"")}</td>
       <td><input type="date" value="${r.uhrada||""}" data-uhrada="${r.id}"></td>
       <td>${r.file_path?`<button class="iconbtn" title="Скан" data-scan="${r.id}">📎</button>`:""}<button class="iconbtn" title="Редагувати" data-edit="${r.id}">✎</button><button class="iconbtn" title="Видалити" data-del="${r.id}">🗑</button></td></tr>`; };
-  const unpaid = batchSort(rows.filter(r=>!r.uhrada)), paid = rows.filter(r=>r.uhrada);
+  const unpaid = rows.filter(r=>!r.uhrada).sort((a,b)=>String(a.datum_splatnosti||"0").localeCompare(String(b.datum_splatnosti||"0")) || prevRank(a.prevadzka)-prevRank(b.prevadzka)), paid = rows.filter(r=>r.uhrada);
   const dates = [...new Set(paid.map(r=>r.uhrada))].sort().reverse();
   const total = g => fmtNum(r2(g.reduce((a,r)=>a+(+r.celkom||0),0)));
   $("#grid").innerHTML = `<thead><tr><th><input type="checkbox" id="chkAll"></th><th>Data</th><th>Prevadzka</th><th>Partner</th><th>č. faktúry</th>
@@ -834,6 +838,16 @@ $("#bulkPayBtn").onclick = async () => {
   if(error) return toast("Помилка: "+error.message);
   toast(`Platba ${fmtDate(d)} → ${ids.length} faktúr`); loadInvoices();
 };
+$("#pickDueBtn").onclick = () => {
+  if(state.tableCat!=="reg"){ state.tableCat = "reg"; renderCatTabs(); return renderTable().then(()=>$("#pickDueBtn").click()); }
+  const wed = $("#bulkDate").value || nextWednesday(); $("#bulkDate").value = wed;
+  const pick = (state.regRows||[]).filter(r=>inPayment(r, wed));
+  const ids = new Set(pick.map(r=>String(r.id)));
+  $$(".chk").forEach(c => c.checked = ids.has(c.value));
+  const sum = fmtNum(r2(pick.reduce((a,r)=>a+(+r.celkom||0),0)));
+  toast(pick.length ? `Платба ${fmtDate(wed)}: ${pick.length} faktúr зі splatnosťou до ${fmtDate(dueLimit(wed))} · ${sum} €. Перевірте і натисніть «Додати в платбу».` : `Немає неоплачених фактур зі splatnosťou до ${fmtDate(dueLimit(wed))}`, 7000);
+};
+$("#bulkDate").addEventListener("change", () => { if(state.tableCat==="reg") renderRegister(); });
 $("#bulkMoveBtn").onclick = () => {
   const ids = checkedIds(); if(!ids.length) return toast("Позначте рядки");
   openDialog("Перенести в таблицю", state.categories.filter(c=>c.id!==state.tableCat).map(c=>`<button class="btn" data-move="${c.id}" style="margin:4px">${esc(c.name)}</button>`).join(""));
