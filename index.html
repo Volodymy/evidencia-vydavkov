@@ -171,7 +171,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
       <div class="row small" style="margin-bottom:8px" id="bulkBar">
         <span class="muted">Позначені:</span>
         <input type="date" id="bulkDate" class="inp" style="width:auto;padding:5px 8px">
-        <button class="btn" id="bulkPayBtn">Поставити úhradu</button>
+        <button class="btn" id="bulkPayBtn" title="Позначені фактури потраплять у блок «S7 s.r.o. дата» (платби зазвичай у середу)">Додати в платбу</button>
         <button class="btn" id="bulkMoveBtn">Перенести в іншу таблицю</button>
       </div>
       <div class="tablewrap"><table id="grid"></table></div>
@@ -198,8 +198,14 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
       <div class="row" style="margin-top:12px"><button class="btn primary" id="saveCatsBtn">Зберегти</button></div>
     </div>
     <div class="panel">
+      <h2>Імпорт реєстру з Excel</h2>
+      <p class="muted small">Завантажте ваш файл «S7 s.r.o. register platieb 2026.xlsx». Усі блоки платб перенесуться в реєстр, а система запам'ятає для кожного партнера Druh platby, Item і špecifikáciu. Повторний імпорт не дублює рядки.</p>
+      <div class="row"><button class="btn primary" id="importBtn">⬆ Імпортувати Excel</button><span class="small" id="importLog"></span></div>
+      <input type="file" id="importFile" accept=".xlsx" class="hidden">
+    </div>
+    <div class="panel">
       <h2>Постачальники</h2>
-      <p class="muted small">Система запам'ятовує, в яку таблицю йде кожен постачальник (за IČO).</p>
+      <p class="muted small">Система запам'ятовує для кожного постачальника (за IČO або назвою) таблицю, Druh platby, Item і špecifikáciu.</p>
       <div class="tablewrap"><table id="supGrid"></table></div>
     </div>
     <div class="panel">
@@ -215,6 +221,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 </main>
 </div>
 
+<datalist id="dlDruh"></datalist><datalist id="dlPolozka"></datalist>
 <dialog id="dlg">
   <div class="dlg-h"><strong id="dlgTitle"></strong><button class="iconbtn" onclick="dlg.close()">✕</button></div>
   <div class="dlg-b" id="dlgBody"></div>
@@ -233,15 +240,41 @@ const dlg = $("#dlg");
 
 const state = { user:null, isAdmin:false, categories:[], suppliers:[], invoices:[], tableCat:1, prevadzka:"", queue:[],
   articles:[], prevadzky:[], cfz:"CMI FAST FOOD", manazer:"", firma:"S7 s.r.o." };
+// Prevádzky ako v «S7 s.r.o. register platieb 2026» (poradie = poradie v bloku platby)
+const DEFAULT_PREV = ["Slnečnice","Nivy","Nitra/Promenáda","Nitra","Nivy/Slnečnice","Admin"];
+const PREV_HINTS = {
+  "Slnečnice":"prevádzka Retail Park Slnečnice, Bratislava-Petržalka",
+  "Nivy":"prevádzka Mlynské Nivy / Tržnica Nivy, Bratislava",
+  "Nitra/Promenáda":"prevádzka Nitra Promenáda (Living Park, Nitra)",
+  "Nitra":"centrálna kuchyňa / výroba Nitra",
+  "Nivy/Slnečnice":"spoločné náklady oboch bratislavských prevádzok (software, internet, marketing, účtovníctvo, doprava surovín, CO2)",
+  "Admin":"administratívne platby firmy (licenčné poplatky, poplatky mestu, administratívne služby)",
+};
 // "auto fuel-palivo" -> "auto fuel"
-const shortEn = s => String(s||"").split("-")[0].trim();
+const shortEn = s => String(s||"").replace(/^\s*-\s*/,"").split("-")[0].trim();
+// slovník stĺpcov J/K presne ako sa píšu v registri
+const ITEM_ALIAS = { "labor costs of outsource personnel":"labour costs of outsourced personel", "machines and mechanisms":"machinery and installations",
+  "communication costs, internet":"communication costs", "labor costs":"labour costs" };
 const artById = id => state.articles.find(a=>a.id===+id);
 function artParts(id){
-  // Druh platby = skupina, Item/položka = článok, Item (additionaly) = podčlánok
-  const a = artById(id); if(!a) return { type:"", item:"", add:"" };
+  // Druh platby = skupina (malými písmenami, CAPEX veľkými), Item/položka = najnižší článok (anglicky)
+  const a = artById(id); if(!a) return { type:"", item:"" };
   const g = shortEn(a.grp); const type = g.toUpperCase()==="CAPEX" ? "CAPEX" : g.toLowerCase();
-  return a.parent ? { type, item:shortEn(a.parent), add:shortEn(a.name) } : { type, item:shortEn(a.name), add:"" };
+  const it = shortEn(a.name); return { type, item: ITEM_ALIAS[it.toLowerCase()] || it };
 }
+// J/K pre riadok: uložené texty majú prednosť, inak odvodené z článku
+const regJK = r => ({ type: (r.druh_platby ?? "").trim() || artParts(r.article_id).type, item: (r.polozka ?? "").trim() || artParts(r.article_id).item });
+// "DEÁK food s.r.o." / "Deák food" / "DEAK food spol. s r.o." -> "deakfood"
+const nameKey = s => String(s||"").replace(/_x000D_/gi,"").normalize("NFKD").replace(/[̀-ͯ]/g,"").toLowerCase()
+  .replace(/\b(spol\.?\s*s\s*r\.?\s*o\.?|s\.?\s*r\.?\s*o\.?|a\.?\s*s\.?|k\.?\s*s\.?|v\.?\s*o\.?\s*s\.?)(?=\W|$)/g," ").replace(/[^a-z0-9]+/g,"");
+const cleanName = s => String(s||"").replace(/_x000D_/gi,"").replace(/ /g," ").replace(/\s+/g," ").trim();
+function findSupplier(ico, name){
+  if(ico){ const s = state.suppliers.find(s=>s.ico===ico); if(s) return s; }
+  const k = nameKey(name); if(k.length<3) return null;
+  return state.suppliers.find(s=>nameKey(s.name)===k) || null;
+}
+// najbližšia streda (platby sa robia v stredu)
+const nextWednesday = () => { const d=new Date(); d.setDate(d.getDate()+((3-d.getDay()+7)%7)); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
 function articleOptions(sel){
   const groups = [...new Set(state.articles.map(a=>a.grp))];
   return `<option value="">— не вибрано —</option>` + groups.map(g=>`<optgroup label="${esc(g)}">${
@@ -252,7 +285,9 @@ function catForPrev(p){
   const first = String(p||"").split(/[\/\s]/)[0].trim().toLowerCase(); if(!first) return null;
   return state.categories.find(c=>c.name.toLowerCase()===first)?.id ?? null;
 }
-const prevOptions = sel => `<option value="">—</option>` + state.prevadzky.map(p=>`<option ${p===sel?"selected":""}>${esc(p)}</option>`).join("");
+// odpoveď Claude "Nivy/Slnečnice (spoločné…)" -> "Nivy/Slnečnice"
+const matchPrev = v => { const s = String(v||"").trim(); return state.prevadzky.find(p => s===p || s.startsWith(p+" (")) || ""; };
+const prevOptions = sel => `<option value="">—</option>` + [...state.prevadzky, ...(sel && !state.prevadzky.includes(sel) ? [sel] : [])].map(p=>`<option ${p===sel?"selected":""}>${esc(p)}</option>`).join("");
 
 function toast(msg, ms=3000){
   const t = document.createElement("div"); t.className="toast"; t.textContent=msg;
@@ -294,6 +329,7 @@ async function onSession(session){
   const { data:adm } = await sb.rpc("inv_is_admin"); state.isAdmin = !!adm;
   show("appView");
   $("#period").value = sessionStorageGet("period") || curMonth();
+  $("#bulkDate").value = nextWednesday();
   await loadRefs();
   await loadInvoices();
 }
@@ -313,13 +349,23 @@ async function loadRefs(){
   const setting = k => (st.data||[]).find(x=>x.key===k)?.value;
   state.prevadzka = setting("prevadzka") ?? "";
   try{ state.prevadzky = JSON.parse(setting("prevadzky") || "[]"); }catch{ state.prevadzky = []; }
+  // starý zoznam (Nitra Promenáda, Nitra centrálna kuchyňa) -> zoznam z registra platieb
+  if(!state.prevadzky.length || state.prevadzky.includes("Nitra centrálna kuchyňa") || state.prevadzky.includes("Nitra Promenáda")){
+    state.prevadzky = [...DEFAULT_PREV];
+    sb.from("inv_settings").upsert([{ key:"prevadzky", value:JSON.stringify(DEFAULT_PREV) }]).then(()=>{});
+  }
   state.cfz = setting("cfz") ?? "CMI FAST FOOD";
   state.manazer = setting("manazer") ?? "";
   state.firma = setting("firma") ?? "S7 s.r.o.";
-  renderCatTabs(); renderSettings();
+  renderCatTabs(); renderSettings(); renderDatalists();
 }
 async function loadInvoices(){
-  const { data, error } = await sb.from("inv_invoices").select("*").eq("obdobie", $("#period").value).order("id");
+  // importovaná história registra nepatrí do evidencie surovín
+  let { data, error } = await sb.from("inv_invoices").select("*").eq("obdobie", $("#period").value).is("zdroj", null).order("id");
+  if(error && /zdroj/.test(error.message)){ // databáza ešte bez SQL-aktualizácie
+    toast("Базу ще не оновлено (SQL з README) — імпорт і нові колонки поки не працюють", 6000);
+    ({ data, error } = await sb.from("inv_invoices").select("*").eq("obdobie", $("#period").value).order("id"));
+  }
   if(error){ toast("Помилка завантаження: "+error.message); return; }
   state.invoices = data; renderTable();
 }
@@ -391,7 +437,8 @@ async function runItem(item){
 
     const { data, error } = await sb.functions.invoke("inv-extract", {
       body: { file_b64: b64, media_type: mediaType, categories: state.categories.map(c=>({id:c.id,name:c.name,hint:c.hint})),
-        articles: state.articles.map(a=>({ id:a.id, label:`${a.grp} / ${a.full_name}` })), prevadzky: state.prevadzky },
+        articles: state.articles.map(a=>({ id:a.id, label:`${a.grp} / ${a.full_name}` })),
+        prevadzky: state.prevadzky.map(p => PREV_HINTS[p] ? `${p} (${PREV_HINTS[p]})` : p) },
     });
     const upRes = await up;
     if(!upRes.error) item.path = path;
@@ -412,7 +459,7 @@ async function runItem(item){
 
 function fillForm(item, x){
   const ico = (x.supplier?.ico || "").replace(/\D/g,"") || null;
-  const known = ico ? state.suppliers.find(s=>s.ico===ico) : null;
+  const known = findSupplier(ico, x.supplier?.name);
   const isCash = x.doc_type==="pokladnicny_doklad" || x.payment_method==="hotovost" || x.payment_method==="karta";
   const base = x.total_without_vat, vat = x.vat_total;
   let total = x.total_with_vat;
@@ -440,11 +487,15 @@ function fillForm(item, x){
     poznamka: "",
     mena: (x.currency || "EUR").toUpperCase(),
     article_id: known?.article_id || (artById(x.article_id) ? x.article_id : ""),
-    prevadzka: known?.prevadzka || (state.prevadzky.includes(x.prevadzka) ? x.prevadzka : ""),
-    specifikacia: x.specifikacia || known?.specifikacia || "",
+    prevadzka: matchPrev(x.prevadzka) || known?.prevadzka || "",
+    // pravidelný text dodávateľa (bez dátumov) má prednosť, inak návrh Claude
+    specifikacia: (known?.specifikacia && !/\d/.test(known.specifikacia) ? known.specifikacia : "") || x.specifikacia || known?.specifikacia || "",
     manazer: state.manazer,
     cfz: state.cfz,
   };
+  const ap = artParts(item.form.article_id);
+  item.form.druh_platby = known?.druh_platby || ap.type;
+  item.form.polozka = known?.polozka || ap.item;
   if(x.final_recipient) warnings.push(`Konečný príjemca na doklade: ${x.final_recipient}`);
   if(!known?.category_id){ const c = catForPrev(item.form.prevadzka); if(c) item.form.category_id = c; }
   if(item.form.prevadzka==="Admin" && !item.form.poznamka) item.form.poznamka = "admin";
@@ -452,12 +503,14 @@ function fillForm(item, x){
 }
 
 async function checkDup(item){
+  // rovnaké číslo faktúry / VS u toho istého dodávateľa (aj v importovanej histórii registra)
   const f = item.form; item.dup = null;
-  if(!f?.vs) return;
-  let q = sb.from("inv_invoices").select("id, obdobie, dodavatel, vs, celkom").eq("vs", f.vs);
-  if(f.ico) q = q.eq("ico", f.ico);
-  const { data } = await q.limit(1);
-  if(data?.length) item.dup = data[0];
+  const nums = [...new Set([f?.vs, f?.cislo_dokladu].map(v=>String(v||"").trim()).filter(Boolean))];
+  if(!nums.length) return;
+  const q = nums.flatMap(n => [`vs.eq."${n.replace(/"/g,"")}"`, `cislo_dokladu.eq."${n.replace(/"/g,"")}"`]).join(",");
+  const { data } = await sb.from("inv_invoices").select("id, obdobie, dodavatel, ico, vs, cislo_dokladu, celkom, uhrada").or(q).limit(20);
+  const k = nameKey(f.dodavatel), ico = String(f.ico||"").replace(/\D/g,"");
+  item.dup = (data||[]).find(r => (ico && r.ico===ico) || nameKey(r.dodavatel)===k) || null;
 }
 
 function readForm(item, card){
@@ -484,7 +537,7 @@ function renderQueue(){
       const cats = state.categories.map(c=>`<option value="${c.id}" ${c.id==f.category_id?"selected":""}>${esc(c.name)}</option>`).join("");
       body = `<div class="card-b"><div>${prev}</div><div>
         ${item.warnings.length?`<div class="warns">⚠ Зверніть увагу:<ul>${item.warnings.map(w=>`<li>${esc(w)}</li>`).join("")}</ul></div>`:""}
-        ${item.dup?`<div class="errbox">Можливий дублікат: ${esc(item.dup.dodavatel)}, VS ${esc(item.dup.vs)}, ${fmtNum(item.dup.celkom)} € вже є в обліку (${esc(item.dup.obdobie)}).</div>`:""}
+        ${item.dup?`<div class="errbox">Можливий дублікат: ${esc(item.dup.dodavatel)}, č. ${esc(item.dup.cislo_dokladu||item.dup.vs)}, ${fmtNum(item.dup.celkom)} € вже є в обліку${item.dup.uhrada?` (uhradené ${fmtDate(item.dup.uhrada)})`:` (${esc(item.dup.obdobie)})`}.</div>`:""}
         <div class="grid">
           <label class="f">Evidencia (таблиця)<select data-k="category_id">${cats}</select></label>
           <label class="f">Obdobie<input type="month" data-k="obdobie" value="${esc(f.obdobie)}"></label>
@@ -504,8 +557,10 @@ function renderQueue(){
         <h3>Register platieb</h3>
         <div class="grid">
           <label class="f">Prevádzka<select data-k="prevadzka">${prevOptions(f.prevadzka)}</select></label>
-          <label class="f w2">Článok (druh platby / položka)<select data-k="article_id">${articleOptions(f.article_id)}</select></label>
+          <label class="f w2">Článok z Directory<select data-k="article_id">${articleOptions(f.article_id)}</select></label>
           <label class="f">Manažér<input data-k="manazer" value="${esc(f.manazer)}"></label>
+          <label class="f w2">Type of Payment / Druh platby<input data-k="druh_platby" list="dlDruh" value="${esc(f.druh_platby)}"></label>
+          <label class="f w2">Item / položka<input data-k="polozka" list="dlPolozka" value="${esc(f.polozka)}"></label>
           <label class="f w2">Špecifikácia<input data-k="specifikacia" value="${esc(f.specifikacia)}"></label>
           <label class="f w2">Centrum fin. zodpovednosti<input data-k="cfz" value="${esc(f.cfz)}"></label>
         </div>
@@ -534,6 +589,12 @@ $("#queue").addEventListener("click", async e => {
   if(t.dataset.save){ const it=find(t.dataset.save); readForm(it, t.closest("[data-card]")); await saveItem(it); renderQueue(); }
 });
 $("#queue").addEventListener("change", e => {
+  if(e.target.dataset.k==="article_id"){
+    const card = e.target.closest("[data-card]"), p = artParts(e.target.value);
+    if(p.type){ card.querySelector('[data-k="druh_platby"]').value = p.type; card.querySelector('[data-k="polozka"]').value = p.item;
+      card.querySelector('[data-k="polozka"]').dispatchEvent(new Event("input", { bubbles:true })); }
+    return;
+  }
   if(e.target.dataset.k!=="prevadzka") return;
   const c = catForPrev(e.target.value); if(!c) return;
   const sel = e.target.closest("[data-card]").querySelector('[data-k="category_id"]'); sel.value = String(c);
@@ -560,22 +621,23 @@ async function saveItem(item){
   try{
     const ico = f.ico.replace(/\D/g,"") || null;
     const x = item.extracted || {};
-    // постачальник: запам'ятовуємо таблицю за IČO
+    // dodávateľ: pamäť podľa IČO, inak podľa názvu (história z registra nemá IČO)
     let supplierId = null;
-    if(ico){
-      const payload = { name:f.dodavatel.trim(), ico, category_id:f.category_id,
-        dic:x.supplier?.dic||null, ic_dph:x.supplier?.ic_dph||null, address:x.supplier?.address||null, iban:x.supplier?.iban||null };
-      const mem = { category_id:f.category_id, name:payload.name, article_id:f.article_id?+f.article_id:null, prevadzka:f.prevadzka||null };
-      const existing = state.suppliers.find(s=>s.ico===ico);
-      if(existing){
-        const { error } = await sb.from("inv_suppliers").update(mem).eq("id", existing.id);
-        if(error) throw error;
-        Object.assign(existing, mem); supplierId = existing.id;
-      } else {
-        const { data, error } = await sb.from("inv_suppliers").insert({ ...payload, ...mem }).select().single();
-        if(error) throw error;
-        state.suppliers.push(data); supplierId = data.id;
-      }
+    const mem = { category_id:f.category_id, article_id:f.article_id?+f.article_id:null, prevadzka:f.prevadzka||null,
+      druh_platby:f.druh_platby.trim()||null, polozka:f.polozka.trim()||null };
+    const existing = findSupplier(ico, f.dodavatel);
+    if(existing){
+      const upd = { ...mem, name:f.dodavatel.trim() };
+      if(ico && !existing.ico) Object.assign(upd, { ico, dic:x.supplier?.dic||null, ic_dph:x.supplier?.ic_dph||null, address:x.supplier?.address||null, iban:x.supplier?.iban||null });
+      const { error } = await sb.from("inv_suppliers").update(upd).eq("id", existing.id);
+      if(error) throw error;
+      Object.assign(existing, upd); supplierId = existing.id;
+    } else if(ico){
+      const { data, error } = await sb.from("inv_suppliers").insert({ ...mem, name:f.dodavatel.trim(), ico,
+        specifikacia: f.specifikacia.trim() && !/\d/.test(f.specifikacia) ? f.specifikacia.trim() : null,
+        dic:x.supplier?.dic||null, ic_dph:x.supplier?.ic_dph||null, address:x.supplier?.address||null, iban:x.supplier?.iban||null }).select().single();
+      if(error) throw error;
+      state.suppliers.push(data); supplierId = data.id;
     }
     const bez = num(f.bez_dph);
     const row = {
@@ -588,6 +650,7 @@ async function saveItem(item){
       poznamka:f.poznamka.trim()||null, file_path:item.path, extracted:item.extracted||null,
       prevadzka:f.prevadzka||null, article_id:f.article_id?+f.article_id:null, manazer:f.manazer.trim()||null,
       specifikacia:f.specifikacia.trim()||null, cfz:f.cfz.trim()||null,
+      druh_platby:f.druh_platby.trim()||null, polozka:f.polozka.trim()||null,
     };
     const { error } = await sb.from("inv_invoices").insert(row);
     if(error) throw error;
@@ -611,44 +674,53 @@ function sheetTitle(catId, period){
   return `evidencia vydavkov ${state.prevadzka} ${catName(catId).toLowerCase()} ${m}/${y.slice(2)}`.replace(/\s+/g," ");
 }
 
-// Реєстр: неоплачені + оплачені в році вибраного місяця, блоки за датою úhrady
+// Register: neuhradené + uhradené v roku vybraného mesiaca, bloky podľa dátumu platby
 async function loadRegister(){
   const y = Number($("#period").value.slice(0,4));
-  const { data, error } = await sb.from("inv_invoices").select("*")
-    .or(`uhrada.is.null,and(uhrada.gte.${y}-01-01,uhrada.lt.${y+1}-01-01)`).order("id");
-  if(error){ toast("Помилка: "+error.message); return []; }
-  return state.regRows = data;
+  const all = []; let from = 0;
+  for(;;){ // > 1000 riadkov za rok -> po stránkach
+    const { data, error } = await sb.from("inv_invoices").select("*")
+      .or(`uhrada.is.null,and(uhrada.gte.${y}-01-01,uhrada.lt.${y+1}-01-01)`).order("id").range(from, from+999);
+    if(error){ toast("Помилка: "+error.message); return state.regRows = all; }
+    all.push(...data); if(data.length<1000) break; from += 1000;
+  }
+  return state.regRows = all;
 }
+const prevRank = p => { const i = state.prevadzky.indexOf(p); return i<0 ? 99 : i; };
+// poradie v bloku: importované ako v pôvodnom súbore, nové podľa prevádzky (Slnečnice, Nivy, … Admin)
+const batchSort = rows => [...rows].sort((a,b) => (a.zdroj==="import"?0:1)-(b.zdroj==="import"?0:1)
+  || (a.zdroj==="import" ? a.id-b.id : prevRank(a.prevadzka)-prevRank(b.prevadzka) || a.id-b.id));
+const regBez = r => { const v = r.suma_fa_bez_dph ?? r.suma_cash_bez_dph; return v==null || (r.dph!=null && +r.dph===0 && r.zdroj!=="import") ? null : v; };
 const PREV_CSS = p => { const c = prevColor(p); return c ? `background:#${c.slice(2)};color:#1b1f1c` : ""; };
 function renderRegister(){
   const rows = state.regRows || [];
   const y = $("#period").value.slice(0,4);
   $("#tableTitle").textContent = `${state.firma} register platieb ${y}`;
-  const line = r => { const p = artParts(r.article_id); const bez = r.suma_fa_bez_dph ?? r.suma_cash_bez_dph;
-    const adm = String(r.prevadzka||"").toLowerCase()==="admin";
-    return `<tr data-id="${r.id}" ${adm?'style="background:#f4cccc;color:#1b1f1c"':""}>
+  const line = (r, first, d) => { const p = regJK(r);
+    return `<tr data-id="${r.id}">
       <td><input type="checkbox" class="chk" value="${r.id}"></td>
-      <td>${fmtDate(r.datum)}</td><td style="${PREV_CSS(r.prevadzka)}">${esc(r.prevadzka||"")}</td>
-      <td>${esc(r.dodavatel)}</td><td>${esc(r.cislo_dokladu||r.vs||"")}</td>
-      <td class="n">${fmtNum(bez)}</td><td class="n"><b>${fmtNum(r.celkom)}</b></td><td>${esc((r.mena||"EUR").toLowerCase())}</td>
-      <td>${esc(r.cfz||state.cfz)}</td><td>${esc(p.type)}</td><td>${esc(p.item)}</td><td>${esc(p.add)}</td>
-      <td>${esc(r.manazer||"")}</td><td>${esc(r.specifikacia||r.poznamka||"")}</td>
+      <td>${first && d ? fmtDate(d) : ""}</td><td style="${PREV_CSS(r.prevadzka)}">${esc(r.prevadzka||"")}</td>
+      <td>${esc(cleanName(r.dodavatel))}</td><td>${esc(r.cislo_dokladu||r.vs||"")}</td>
+      <td class="n">${fmtNum(regBez(r))}</td><td class="n"><b>${fmtNum(r.celkom)}</b></td><td>${esc((r.mena||"EUR").toLowerCase())}</td>
+      <td>${esc(r.cfz||state.cfz)}</td><td>${esc(p.type)}</td><td>${esc(p.item)}</td><td>${esc(r.item_additional||"")}</td>
+      <td>${esc(r.manazer||"")}</td><td class="small">${esc(r.specifikacia||"")}</td>
       <td><input type="date" value="${r.uhrada||""}" data-uhrada="${r.id}"></td>
-      <td>${r.file_path?`<button class="iconbtn" title="Скан" data-scan="${r.id}">📎</button>`:""}<button class="iconbtn" title="Редагувати" data-edit="${r.id}">✎</button></td></tr>`; };
-  const unpaid = rows.filter(r=>!r.uhrada), paid = rows.filter(r=>r.uhrada);
+      <td>${r.file_path?`<button class="iconbtn" title="Скан" data-scan="${r.id}">📎</button>`:""}<button class="iconbtn" title="Редагувати" data-edit="${r.id}">✎</button><button class="iconbtn" title="Видалити" data-del="${r.id}">🗑</button></td></tr>`; };
+  const unpaid = batchSort(rows.filter(r=>!r.uhrada)), paid = rows.filter(r=>r.uhrada);
   const dates = [...new Set(paid.map(r=>r.uhrada))].sort().reverse();
-  const fmt2 = d => { const [yy,mm,dd]=d.split("-"); return `${dd}.${mm}.${yy}`; };
   const total = g => fmtNum(r2(g.reduce((a,r)=>a+(+r.celkom||0),0)));
   $("#grid").innerHTML = `<thead><tr><th><input type="checkbox" id="chkAll"></th><th>Data</th><th>Prevadzka</th><th>Partner</th><th>č. faktúry</th>
-      <th class="n">Suma bez DPH</th><th class="n">s DPH</th><th>Mena</th><th>Centrum fin. zodpovednosti</th><th>Druh platby</th>
-      <th>Item / položka</th><th>Item (additionaly)</th><th>Manažér</th><th>Špecifikácia</th><th>úhrada</th><th></th></tr></thead><tbody>
-    ${unpaid.length?`<tr class="total"><td></td><td colspan="15">Neuhradené (${unpaid.length}) · ${total(unpaid)} €</td></tr>`:""}
-    ${unpaid.map(line).join("")}
-    ${dates.map(d=>{ const g = paid.filter(r=>r.uhrada===d);
-      return `<tr><td colspan="16" style="background:#f4b183;color:#1b1f1c;font-weight:700">${esc(state.firma)} ${fmt2(d)} · ${g.length} · ${total(g)} €</td></tr>` + g.map(line).join(""); }).join("")}
+      <th class="n">Suma bez DPH</th><th class="n">s DPH</th><th>Mena</th><th>Centrum fin. zodpovednosti</th><th>Type of Payment / Druh platby</th>
+      <th>Item / položka</th><th>Item (additionaly)</th><th>Manažér</th><th>špecifikácia</th><th>platba</th><th></th></tr></thead><tbody>
+    ${unpaid.length?`<tr class="total"><td></td><td colspan="15">Na úhradu — ešte nie sú v žiadnej platbe (${unpaid.length}) · ${total(unpaid)} € · позначте і натисніть «Додати в платбу»</td></tr>`:""}
+    ${unpaid.map(r=>line(r,false)).join("")}
+    ${dates.map(d=>{ const g = batchSort(paid.filter(r=>r.uhrada===d));
+      return `<tr><td colspan="16" style="background:#f4b183;color:#1b1f1c;font-weight:700"><input type="checkbox" data-batch="${d}" title="Позначити весь блок"> ${esc(state.firma)}&nbsp;&nbsp;${fmtDate(d)} <span style="font-weight:400">· ${g.length} faktúr · ${total(g)} €</span></td></tr>`
+        + g.map((r,i)=>line(r,i===0,d)).join(""); }).join("")}
     </tbody>`;
-  $("#tableEmpty").textContent = rows.length ? "" : "Реєстр за цей рік порожній.";
+  $("#tableEmpty").textContent = rows.length ? "" : "Реєстр за цей рік порожній. Можна імпортувати ваш Excel у «Налаштуваннях».";
   $("#chkAll").onchange = e => $$(".chk").forEach(c=>c.checked=e.target.checked);
+  $$("[data-batch]").forEach(b => b.onchange = () => { const ids = new Set(paid.filter(r=>r.uhrada===b.dataset.batch).map(r=>String(r.id))); $$(".chk").forEach(c=>{ if(ids.has(c.value)) c.checked=b.checked; }); });
 }
 
 async function renderTable(){
@@ -723,11 +795,16 @@ function editRow(r){
     <label class="f">Úhrada<input type="date" name="uhrada" value="${esc(r.uhrada||"")}"></label>
     <label class="f w2">Poznámka<input name="poznamka" value="${esc(r.poznamka||"")}"></label>
     <label class="f">Prevádzka<select name="prevadzka">${prevOptions(r.prevadzka||"")}</select></label>
-    <label class="f w2">Článok<select name="article_id">${articleOptions(r.article_id)}</select></label>
+    <label class="f w2">Článok z Directory<select name="article_id" id="editArt">${articleOptions(r.article_id)}</select></label>
+    <label class="f w2">Type of Payment / Druh platby<input name="druh_platby" id="editDruh" list="dlDruh" value="${esc(regJK(r).type)}"></label>
+    <label class="f w2">Item / položka<input name="polozka" id="editPol" list="dlPolozka" value="${esc(regJK(r).item)}"></label>
+    <label class="f w2">Item (additionaly)<input name="item_additional" value="${esc(r.item_additional||"")}"></label>
+    <label class="f">č. faktúry<input name="cislo_dokladu" value="${esc(r.cislo_dokladu||"")}"></label>
     <label class="f">Manažér<input name="manazer" value="${esc(r.manazer||"")}"></label>
     <label class="f w2">Špecifikácia<input name="specifikacia" value="${esc(r.specifikacia||"")}"></label>
     <label class="f w2">Centrum fin. zodpovednosti<input name="cfz" value="${esc(r.cfz||"")}"></label>
   </div><div class="row" style="margin-top:12px"><button class="btn primary">Зберегти</button></div></form>`);
+  $("#editArt").onchange = e => { const p = artParts(e.target.value); if(p.type){ $("#editDruh").value = p.type; $("#editPol").value = p.item; } };
   $("#editForm").onsubmit = async e => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
@@ -736,11 +813,15 @@ function editRow(r){
       vs:f.vs.trim()||null, suma_cash_bez_dph:f.payKind==="cash"?bez:null, suma_fa_bez_dph:f.payKind==="fa"?bez:null,
       dph:num(f.dph), celkom:num(f.celkom), uhrada:f.uhrada||null, poznamka:f.poznamka.trim()||null,
       prevadzka:f.prevadzka||null, article_id:f.article_id?+f.article_id:null, manazer:f.manazer.trim()||null,
-      specifikacia:f.specifikacia.trim()||null, cfz:f.cfz.trim()||null };
+      specifikacia:f.specifikacia.trim()||null, cfz:f.cfz.trim()||null,
+      druh_platby:f.druh_platby.trim()||null, polozka:f.polozka.trim()||null, item_additional:f.item_additional.trim()||null,
+      cislo_dokladu:f.cislo_dokladu.trim()||null };
     const { error } = await sb.from("inv_invoices").update(upd).eq("id", r.id);
     if(error) return toast("Помилка: "+error.message);
-    // запам'ятати виправлення для постачальника
-    if(upd.ico) await sb.from("inv_suppliers").update({ category_id:upd.category_id, article_id:upd.article_id, prevadzka:upd.prevadzka }).eq("ico", upd.ico);
+    // zapamätať opravu pre dodávateľa (klasifikácia na ďalšie faktúry)
+    const sup = findSupplier(upd.ico, upd.dodavatel);
+    if(sup) await sb.from("inv_suppliers").update({ category_id:upd.category_id, article_id:upd.article_id,
+      druh_platby:upd.druh_platby, polozka:upd.polozka }).eq("id", sup.id);
     dlg.close(); await loadRefs(); loadInvoices();
   };
 }
@@ -751,7 +832,7 @@ $("#bulkPayBtn").onclick = async () => {
   const d = $("#bulkDate").value; if(!d) return toast("Виберіть дату úhrady");
   const { error } = await sb.from("inv_invoices").update({ uhrada:d }).in("id", ids);
   if(error) return toast("Помилка: "+error.message);
-  toast(`Úhrada ${fmtDate(d)} → ${ids.length} рядк.`); loadInvoices();
+  toast(`Platba ${fmtDate(d)} → ${ids.length} faktúr`); loadInvoices();
 };
 $("#bulkMoveBtn").onclick = () => {
   const ids = checkedIds(); if(!ids.length) return toast("Позначте рядки");
@@ -822,7 +903,7 @@ $("#exportBtn").onclick = async () => {
 
 $("#exportAllBtn").onclick = async () => {
   // Окремий аркуш на кожну таблицю і кожен місяць (як у вашому файлі: 11.2026, 12.2026…)
-  const { data, error } = await sb.from("inv_invoices").select("*").order("obdobie").order("id");
+  const { data, error } = await sb.from("inv_invoices").select("*").is("zdroj", null).order("obdobie").order("id");
   if(error) return toast("Помилка: "+error.message);
   const wb = new ExcelJS.Workbook();
   const periods = [...new Set(data.map(r=>r.obdobie))];
@@ -836,77 +917,201 @@ $("#exportAllBtn").onclick = async () => {
 };
 
 /* ================= REGISTER PLATIEB ================= */
-const PREV_COLORS = { "slnečnice":"FFFFFF00", "nivy":"FFBDD7EE", "nivy/slnečnice":"FFA9D08E", "nitra":"FFF8CBAD",
-  "nitra promenáda":"FFF8CBAD", "nitra/promenáda":"FFF8CBAD", "nitra centrálna kuchyňa":"FFFCE4D6", "admin":"FFE06666" };
-const prevColor = p => { const k = String(p||"").toLowerCase(); return PREV_COLORS[k] || (k.startsWith("nitra") ? "FFF8CBAD" : null); };
+// farby ako v «S7 s.r.o. register platieb 2026»
+const PREV_COLORS = { "slnečnice":"FFFFFF00", "nivy":"FFD9E1F2", "nivy/slnečnice":"FF92D050", "nitra":"FFF8CBAD",
+  "nitra/promenáda":"FFF8CBAD", "admin":"FFFF0000" };
+const prevColor = p => { const k = String(p||"").toLowerCase().trim(); return PREV_COLORS[k] || (k.startsWith("nitra") ? "FFF8CBAD" : k.startsWith("kuzm") ? "FFFBE5D6" : k.startsWith("nivy") ? "FFD9E1F2" : null); };
+const ORANGE = "FFF4B183";
+const fmtBatch = iso => { const [y,m,d] = iso.split("-"); return `${+d}.${+m}.${y}`; };
+// č. faktúry: číslo ako číslo (ako v súbore), inak text
+const invNo = v => { const t = String(v??"").trim(); return /^[1-9]\d{0,14}$/.test(t) ? Number(t) : t; };
 
 function buildRegisterSheet(wb, sheetName, rows){
   const ws = wb.addWorksheet(sheetName.slice(0,31), { views:[{ state:"frozen", ySplit:1 }] });
-  const headers = ["Data","Prevadzka","Partner","č. faktúry","Suma bez DPH","s DPH","Mena","Centrum finančnej zodpovednosti","Type of Payment/Druh platby","Item / položka","Item (additionaly)","Manažér","Špecifikácia"];
-  ws.columns = [ {width:11},{width:16},{width:32},{width:15},{width:12},{width:12},{width:7},{width:20},{width:24},{width:24},{width:18},{width:11},{width:45} ];
-  const thin = { style:"thin", color:{argb:"FF7F7F7F"} };
-  const border = { top:thin, left:thin, bottom:thin, right:thin };
-  const hr = ws.getRow(1); hr.values = headers; hr.height = 32;
-  hr.eachCell(c => { c.font={bold:true}; c.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFB4C6E7"}}; c.border=border; c.alignment={horizontal:"center",vertical:"middle",wrapText:true}; });
+  ws.properties.defaultRowHeight = 15;
+  const headers = ["Data","Prevadzka ",""," Partner "," č. faktúry","Suma bez DPH","s DPH","Mena","Centrum finančnej zodpovednosti","Type of Payment/Druh platby","Item / položka","Item (additionaly)","Manažér","špecifikácia"];
+  ws.columns = [10.1,13.5,2.5,25.8,12.8,8.4,8.4,5.4,16,20.4,21.4,11.1,7.8,59].map(width=>({ width }));
+  const N = 14, font = { name:"Calibri", size:11 };
+  const thin = { style:"thin" }, med = { style:"medium" };
+  const fill = argb => ({ type:"pattern", pattern:"solid", fgColor:{ argb } });
+  const hr = ws.getRow(1); hr.values = headers; hr.height = 31.5;
+  hr.eachCell({ includeEmpty:true }, c => { c.font = { ...font, bold:true }; c.fill = fill("FFD6DCE4");
+    c.border = { top:med, left:med, bottom:med, right:med }; c.alignment = { horizontal:"center", vertical:"middle", wrapText:true }; });
 
-  const addInvoice = r => {
-    const p = artParts(r.article_id);
-    const bez = r.suma_fa_bez_dph ?? r.suma_cash_bez_dph;
-    const row = ws.addRow([ toDate(r.datum), r.prevadzka||"", r.dodavatel, r.cislo_dokladu || r.vs || "",
+  const orangeRow = (text, top) => {
+    const r = ws.addRow([]);
+    for (let i=1;i<=N;i++){ const c = r.getCell(i); c.fill = fill(ORANGE); c.font = { ...font, bold:true };
+      c.border = { top: top ? med : undefined, bottom:thin }; }
+    if(text){ const c = r.getCell(3); c.value = text; c.alignment = { horizontal:"left" }; }
+    return r;
+  };
+  const addInvoice = (r, firstDate, topMed) => {
+    const p = regJK(r), bez = regBez(r);
+    const row = ws.addRow([ firstDate ? toDate(firstDate) : null, r.prevadzka||"", null, cleanName(r.dodavatel), invNo(r.cislo_dokladu || r.vs),
       bez!=null?Number(bez):null, r.celkom!=null?Number(r.celkom):null, (r.mena||"EUR").toLowerCase(),
-      r.cfz || state.cfz, p.type, p.item, p.add, r.manazer || "", r.specifikacia || r.poznamka || "" ]);
-    row.eachCell({ includeEmpty:true }, (c, col) => { if(col<=13) c.border = border; });
-    row.getCell(6).font = { bold:true };
-    const col = prevColor(r.prevadzka);
-    if(col) row.getCell(2).fill = {type:"pattern",pattern:"solid",fgColor:{argb:col}};
-    if(String(r.prevadzka||"").toLowerCase()==="admin")
-      for (let i=2;i<=6;i++) row.getCell(i).fill = {type:"pattern",pattern:"solid",fgColor:{argb:"FFE06666"}};
+      r.cfz || state.cfz, p.type, p.item, r.item_additional || null, r.manazer || state.manazer || null, r.specifikacia || null ]);
+    row.eachCell({ includeEmpty:true }, (c, col) => { if(col>N) return; c.font = { ...font, bold: col===7 };
+      c.border = { top: topMed ? med : thin, bottom:thin, left: [2,4,5,6].includes(col) ? med : thin, right:thin };
+      c.alignment = { horizontal: [1,2,6,7,8,9].includes(col) ? "center" : "left", vertical:"middle" }; });
+    const col = prevColor(r.prevadzka); if(col) row.getCell(2).fill = fill(col);
   };
 
-  // спершу неоплачені, далі блоки за датою úhrady (найновіші зверху)
-  const unpaid = rows.filter(r=>!r.uhrada);
   const paid = rows.filter(r=>r.uhrada);
-  unpaid.forEach(addInvoice);
-  const dates = [...new Set(paid.map(r=>r.uhrada))].sort().reverse();
-  for (const d of dates){
-    const h = ws.addRow([]); const n = h.number;
-    ws.mergeCells(`A${n}:M${n}`);
-    h.getCell(1).value = `${state.firma} ${fmtDate(d).split(".").map((x,i)=>i<2?x.padStart(2,"0"):x).join(".")}`;
-    h.getCell(1).font = { bold:true };
-    h.getCell(1).fill = {type:"pattern",pattern:"solid",fgColor:{argb:"FFF4B183"}};
-    h.getCell(1).alignment = { horizontal:"left", indent:10 };
-    paid.filter(r=>r.uhrada===d).forEach(addInvoice);
-  }
+  const dates = [...new Set(paid.map(r=>r.uhrada))].sort();      // chronologicky, najnovšia platba dole
+  dates.forEach((d, i) => {
+    if(i>0) orangeRow("", false);                                   // oranžový oddeľovač
+    orangeRow(`                                  ${state.firma}  ${fmtBatch(d)}`, i>0);
+    if(i===0) orangeRow("", false);
+    batchSort(paid.filter(r=>r.uhrada===d)).forEach((r, j) => addInvoice(r, j===0 ? d : null, j===0));
+  });
   ws.getColumn(1).numFmt = "d.m.yyyy";
-  for (const c of [5,6]) ws.getColumn(c).numFmt = "0.00";
-  ws.autoFilter = { from:"A1", to:`M${Math.max(ws.rowCount,1)}` };
+  for (const c of [6,7]) ws.getColumn(c).numFmt = "0.00";
+  return ws;
+}
+
+function buildDirectorySheet(wb){
+  // Directory v rovnakom rozložení: B = Článok, C = ЦФО
+  const ws = wb.addWorksheet("Directory");
+  ws.columns = [{width:2},{width:60.5},{width:33.4},{width:16.9}];
+  const hdr = ws.getRow(2); hdr.getCell(2).value = "Článok"; hdr.getCell(3).value = "ЦФО";
+  for (const i of [2,3]){ hdr.getCell(i).fill = { type:"pattern", pattern:"solid", fgColor:{argb:"FF9DC3E6"} }; hdr.getCell(i).font = { bold:true }; }
+  const cfo = ["ЦЗ Операционный-prevádzka","ЦЗ Коммерческий-komerčné"];
+  let r = 3, lastGrp = null, k = 0;
+  for (const a of state.articles){
+    if(a.grp!==lastGrp){ if(lastGrp!==null) r++; ws.getCell(r,2).value = a.grp; ws.getCell(r,2).font = { bold:true }; r++; lastGrp = a.grp; }
+    ws.getCell(r,2).value = (a.parent ? "- " : "") + a.name;
+    if(k < cfo.length) ws.getCell(r,3).value = cfo[k++];
+    r++;
+  }
   return ws;
 }
 
 $("#exportRegBtn").onclick = async () => {
-  // Неоплачені + оплачені з датою úhrady у вибраному році
-  const period = $("#period").value; const [y,m] = period.split("-").map(Number);
-  // як у вашому файлі «register platieb 2026»: увесь рік одним аркушем
-  const from = `${y}-01-01`, to = `${y+1}-01-01`;
-  const { data, error } = await sb.from("inv_invoices").select("*")
-    .or(`uhrada.is.null,and(uhrada.gte.${from},uhrada.lt.${to})`).order("id");
-  if(error) return toast("Помилка: "+error.message);
-  if(!data.length) return toast("Немає записів для реєстру");
+  const y = $("#period").value.slice(0,4);
+  const rows = await loadRegister();
+  const paid = rows.filter(r=>r.uhrada);
+  if(!paid.length) return toast("У реєстрі ще немає жодної платби");
   const wb = new ExcelJS.Workbook(); wb.creator = "Evidencia výdavkov";
-  const today = new Date(); const dd = `${String(today.getDate()).padStart(2,"0")}.${String(today.getMonth()+1).padStart(2,"0")}.${today.getFullYear()}`;
-  buildRegisterSheet(wb, dd, data);
-  // довідник статей як у вашому файлі
-  const dir = wb.addWorksheet("Directory");
-  dir.columns = [{width:70},{width:30}];
-  dir.addRow(["Článok","ЦФО"]).font = { bold:true };
-  let lastGrp = null;
-  for (const a of state.articles){
-    if(a.grp!==lastGrp){ dir.addRow([a.grp]).font = { bold:true }; lastGrp = a.grp; }
-    const r = dir.addRow([(a.parent?"        - ":"    ") + a.name]);
-    if(a.parent) r.getCell(1).font = { italic:true, color:{argb:"FF2F5597"} };
-  }
-  await downloadWb(wb, `${state.firma} register platieb ${y}.xlsx`);
+  const last = paid.map(r=>r.uhrada).sort().pop();
+  buildRegisterSheet(wb, fmtBatch(last), rows);   // hárok sa volá podľa poslednej platby, napr. «2.12.2026»
+  buildDirectorySheet(wb);
+  await downloadWb(wb, `${state.firma.replace(/\s+/g,"_")}_register_platieb_${y}.xlsx`);
+  const un = rows.length - paid.length;
+  if(un) toast(`${un} faktúr ešte nie je v žiadnej platbe — v Exceli nie sú`, 5000);
 };
+
+/* ================= IMPORT REGISTRA Z EXCELU ================= */
+const cellVal = v => {
+  if(v==null) return null;
+  if(typeof v==="object"){
+    if(v instanceof Date) return v;
+    if("result" in v) return cellVal(v.result);
+    if("formula" in v || "sharedFormula" in v) return null;
+    if(v.richText) return v.richText.map(t=>t.text).join("");
+    if("text" in v) return v.text;
+  }
+  return v;
+};
+const excelDate = v => { // Date | 46029 | "4.2.2026"
+  v = cellVal(v); if(v==null || v==="") return null;
+  if(v instanceof Date) return v.toISOString().slice(0,10);
+  if(typeof v==="number" && v>40000 && v<60000){ const d = new Date(Date.UTC(1899,11,30) + v*864e5); return d.toISOString().slice(0,10); }
+  const m = String(v).match(/(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})/); if(m) return `${m[3]}-${m[2].padStart(2,"0")}-${m[1].padStart(2,"0")}`;
+  return null;
+};
+const evalNum = v => { // 12.5 | "169,92" | {formula:"297.14+112.27+6.8"}
+  if(v && typeof v==="object" && !(v instanceof Date)){
+    if(typeof v.result==="number") return r2(v.result);
+    const f = String(v.formula||"").replace(/,/g,".");
+    if(/^[\d.+\-*/() ]+$/.test(f)){ try{ return r2(Function(`"use strict";return (${f})`)()); }catch{ return null; } }
+    return null;
+  }
+  v = cellVal(v); if(typeof v==="number") return r2(v);
+  // "96.74 €", "2 297,63", "1.234,56"
+  let t = String(v??"").replace(/[^\d,.\-]/g,""); if(!t) return null;
+  if(t.includes(",") && t.includes(".")) t = t.replace(/\./g,"");
+  return num(t);
+};
+const txt = v => { v = cellVal(v); if(v==null) return null; const t = cleanName(v); return t || null; };
+
+async function importRegister(file){
+  const log = m => { $("#importLog").textContent = m; };
+  log("Читаю файл…");
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await file.arrayBuffer());
+  const ws = wb.worksheets.find(w=>w.name!=="Directory") || wb.worksheets[0];
+  const out = []; let batch = null;
+  ws.eachRow((row, n) => {
+    if(n===1) return;
+    const vals = row.values; // 1-based
+    const head = vals.slice(1,15).map(cellVal).find(v => typeof v==="string" && /s\.r\.o\.\s+\d{1,2}\.\s*\d{1,2}\.\s*\d{4}/.test(v));
+    if(head){ batch = excelDate(head.match(/\d{1,2}\.\s*\d{1,2}\.\s*\d{4}/)[0]); return; }
+    const partner = txt(vals[4]); const bez = evalNum(vals[6]), sdph = evalNum(vals[7]);
+    if(!partner || (bez==null && sdph==null) || !batch) return;
+    const prev = txt(vals[2]);
+    out.push({ batch, prev, partner, cislo: txt(vals[5]), bez, sdph, mena: (txt(vals[8])||"eur").toUpperCase(), cfz: txt(vals[9]),
+      druh: txt(vals[10]), pol: txt(vals[11]), add: txt(vals[12]), man: txt(vals[13]), spec: txt(vals[14]) });
+  });
+  if(!out.length) return log("У файлі не знайдено рядків реєстру (очікую формат «S7 s.r.o. register platieb»).");
+
+  // čo už je v databáze (opakovaný import nič nezduplikuje)
+  log(`Знайдено ${out.length} рядків. Перевіряю, що вже є в базі…`);
+  const have = new Set(); let from = 0;
+  for(;;){ const { data, error } = await sb.from("inv_invoices").select("dodavatel, cislo_dokladu, vs, uhrada").range(from, from+999);
+    if(error) return log("Помилка: "+error.message);
+    data.forEach(r => have.add(`${nameKey(r.dodavatel)}|${r.cislo_dokladu||r.vs||""}|${r.uhrada||""}`));
+    if(data.length<1000) break; from += 1000; }
+  const rows = out.filter(o => !have.has(`${nameKey(o.partner)}|${o.cislo||""}|${o.batch}`)).map(o => ({
+    zdroj:"import", obdobie:o.batch.slice(0,7), category_id: catForPrev(o.prev) || state.categories[0]?.id || 1, doc_type:"faktura",
+    dodavatel:o.partner, vs:o.cislo, cislo_dokladu:o.cislo, suma_fa_bez_dph:o.bez, celkom:o.sdph ?? o.bez,
+    dph: o.bez!=null && o.sdph!=null ? r2(o.sdph-o.bez) : null, mena:o.mena==="EUR"?"EUR":o.mena, uhrada:o.batch,
+    prevadzka:o.prev, cfz:o.cfz, druh_platby:o.druh, polozka:o.pol, item_additional:o.add, manazer:o.man, specifikacia:o.spec }));
+  for (let i=0;i<rows.length;i+=200){
+    log(`Імпорт: ${i}/${rows.length}…`);
+    const { error } = await sb.from("inv_invoices").insert(rows.slice(i,i+200));
+    if(error) return log("Помилка імпорту: "+error.message+(/column/.test(error.message)?" — спершу виконайте SQL-оновлення бази (див. README).":""));
+  }
+
+  // pamäť dodávateľov: posledná klasifikácia + prevádzka, ak je takmer vždy rovnaká
+  log("Оновлюю пам'ять постачальників…");
+  const groups = new Map();
+  for (const o of out){ const k = nameKey(o.partner); if(k.length<3) continue; if(!groups.has(k)) groups.set(k, []); groups.get(k).push(o); }
+  let nSup = 0;
+  for (const [k, g] of groups){
+    const last = g[g.length-1];
+    const cnt = {}; g.forEach(o => { if(o.prev) cnt[o.prev] = (cnt[o.prev]||0)+1; });
+    const [topPrev, topN] = Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0] || [null,0];
+    const sc = {}; g.forEach(o => { if(o.spec && !/\d/.test(o.spec)) sc[o.spec] = (sc[o.spec]||0)+1; });
+    const [topSpec, topSpecN] = Object.entries(sc).sort((a,b)=>b[1]-a[1])[0] || [null,0];
+    const mem = { druh_platby:last.druh, polozka:last.pol,
+      prevadzka: topN >= g.length*0.9 && state.prevadzky.includes(topPrev) ? topPrev : null,
+      specifikacia: topSpecN >= g.length*0.8 ? topSpec : null };
+    const cat = catForPrev(mem.prevadzka); if(cat) mem.category_id = cat;
+    const ex = state.suppliers.find(s=>nameKey(s.name)===k);
+    if(ex){
+      const upd = Object.fromEntries(Object.entries(mem).filter(([kk,v]) => v!=null && ex[kk]==null));
+      if(Object.keys(upd).length){ await sb.from("inv_suppliers").update(upd).eq("id", ex.id); nSup++; }
+    } else {
+      const { error } = await sb.from("inv_suppliers").insert({ name:last.partner, ico:null, category_id: mem.category_id || state.categories[0]?.id || 1, ...mem });
+      if(!error) nSup++;
+    }
+  }
+  await loadRefs();
+  log(`Готово: імпортовано ${rows.length} faktúr (${out.length-rows.length} вже були в базі), постачальників у пам'яті: ${nSup}.`);
+  toast("Реєстр імпортовано");
+}
+$("#importBtn").onclick = () => $("#importFile").click();
+$("#importFile").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if(f){ $("#importBtn").disabled = true; try{ await importRegister(f); }catch(err){ $("#importLog").textContent = "Помилка: "+(err.message||err); } $("#importBtn").disabled = false; } };
+
+// návrhy pre stĺpce J/K: Directory + čo sa už používa
+function renderDatalists(){
+  const druh = new Set(["raw materials and goods","production costs","production overheads","commercial expenses","administrative expenses","CAPEX","financial expenses"]);
+  const pol = new Set(["other supplier","internet"]);
+  state.articles.forEach(a => { const p = artParts(a.id); pol.add(p.item); });
+  state.suppliers.forEach(s => { if(s.druh_platby) druh.add(s.druh_platby); if(s.polozka) pol.add(s.polozka); });
+  $("#dlDruh").innerHTML = [...druh].map(v=>`<option value="${esc(v)}">`).join("");
+  $("#dlPolozka").innerHTML = [...pol].filter(Boolean).sort().map(v=>`<option value="${esc(v)}">`).join("");
+}
 
 /* ================= SETTINGS ================= */
 function renderSettings(){
@@ -918,10 +1123,10 @@ function renderSettings(){
   $("#setCfz").value = state.cfz;
   $("#setManazer").value = state.manazer;
   $("#setFirma").value = state.firma;
-  $("#supGrid").innerHTML = `<thead><tr><th>Dodávateľ</th><th>IČO</th><th>IČ DPH</th><th>IBAN</th><th>Таблиця</th></tr></thead><tbody>${
-    state.suppliers.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.ico)}</td><td>${esc(s.ic_dph||"")}</td><td>${esc(s.iban||"")}</td>
+  $("#supGrid").innerHTML = `<thead><tr><th>Dodávateľ</th><th>IČO</th><th>Prevádzka</th><th>Druh platby</th><th>Item</th><th>Špecifikácia</th><th>Таблиця</th></tr></thead><tbody>${
+    state.suppliers.map(s=>`<tr><td>${esc(cleanName(s.name))}</td><td>${esc(s.ico||"")}</td><td>${esc(s.prevadzka||"")}</td><td>${esc(s.druh_platby||"")}</td><td>${esc(s.polozka||"")}</td><td class="small">${esc(s.specifikacia||"")}</td>
     <td><select class="inp" style="padding:4px" data-supcat="${s.id}">${state.categories.map(c=>`<option value="${c.id}" ${c.id===s.category_id?"selected":""}>${esc(c.name)}</option>`).join("")}</select></td></tr>`).join("")
-    || `<tr><td colspan="5" class="muted">Постачальники з'являться після першого збереження.</td></tr>`}</tbody>`;
+    || `<tr><td colspan="7" class="muted">Постачальники з'являться після першого збереження.</td></tr>`}</tbody>`;
   $("#addMemberRow").classList.toggle("hidden", !state.isAdmin);
   renderMembers();
 }
