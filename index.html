@@ -745,7 +745,7 @@ async function renderTable(){
       <td class="n">${fmtNum(r.dph)}</td><td class="n"><b>${fmtNum(r.celkom)}</b></td>
       <td><input type="date" value="${r.uhrada||""}" data-uhrada="${r.id}"></td>
       <td>${esc(r.prevadzka)}</td>
-      <td class="small">${(()=>{ const p=artParts(r.article_id); return p.type ? esc(`${p.type} / ${p.item}${p.add?" / "+p.add:""}`) : '<span class="muted">—</span>'; })()}</td>
+      <td class="small">${(()=>{ const p=regJK(r); return p.type||p.item ? esc([p.type,p.item].filter(Boolean).join(" / ")) : '<span class="muted">—</span>'; })()}</td>
       <td class="small">${esc(r.specifikacia)}</td>
       <td>${esc(r.poznamka)}</td>
       <td>${r.file_path?`<button class="iconbtn" title="Скан" data-scan="${r.id}">📎</button>`:""}<button class="iconbtn" title="Редагувати" data-edit="${r.id}">✎</button><button class="iconbtn" title="Видалити" data-del="${r.id}">🗑</button></td>
@@ -865,9 +865,11 @@ const toDate = iso => { if(!iso) return null; const [y,m,d] = iso.split("-").map
 
 function addSheet(wb, sheetName, title, rows){
   const ws = wb.addWorksheet(sheetName.slice(0,31), { views:[{ state:"frozen", ySplit:2 }] });
-  const headers = ["dátum","dodávateľ","VS","suma cash bez DPH","suma FA bez DPH","dph","celkom","úhrada","poznámka"];
-  ws.columns = [ {width:12},{width:32},{width:15},{width:17},{width:17},{width:11},{width:12},{width:12},{width:22} ];
-  ws.mergeCells("A1:I1");
+  const headers = ["dátum","dodávateľ","VS","suma cash bez DPH","suma FA bez DPH","dph","celkom","úhrada","poznámka",
+    "prevádzka","Type of Payment / Druh platby","Item / položka","špecifikácia","splatnosť","č. faktúry"];
+  ws.columns = [ {width:12},{width:32},{width:15},{width:17},{width:17},{width:11},{width:12},{width:12},{width:22},
+    {width:16},{width:24},{width:26},{width:34},{width:12},{width:15} ];
+  ws.mergeCells("A1:O1");
   ws.getCell("A1").value = title;
   ws.getCell("A1").alignment = { horizontal:"center" };
   ws.getCell("A1").font = { size:13, bold:true };
@@ -879,11 +881,14 @@ function addSheet(wb, sheetName, title, rows){
   rows.forEach(r => {
     const row = ws.addRow([ toDate(r.datum), r.dodavatel, r.vs ?? "", r.suma_cash_bez_dph!=null?Number(r.suma_cash_bez_dph):null,
       r.suma_fa_bez_dph!=null?Number(r.suma_fa_bez_dph):null, r.dph!=null?Number(r.dph):null, r.celkom!=null?Number(r.celkom):null,
-      toDate(r.uhrada), r.poznamka ?? "" ]);
-    row.eachCell({ includeEmpty:true }, (c, col) => { if(col<=9) c.border = border; });
+      toDate(r.uhrada), r.poznamka ?? "", r.prevadzka ?? "", regJK(r).type || "", regJK(r).item || "", r.specifikacia ?? "",
+      toDate(r.datum_splatnosti), r.cislo_dokladu ?? "" ]);
+    row.eachCell({ includeEmpty:true }, (c, col) => { if(col<=15) c.border = border; });
+    const pc = prevColor(r.prevadzka); if(pc) row.getCell(10).fill = {type:"pattern",pattern:"solid",fgColor:{argb:pc}};
   });
   const first = 3, last = 2 + rows.length;
-  for (const col of ["A","H"]) ws.getColumn(col).numFmt = "d.m.yyyy";
+  for (const col of ["A","H","N"]) ws.getColumn(col).numFmt = "d.m.yyyy";
+  for (const col of ["K","L","M"]) ws.getColumn(col).alignment = { wrapText:true, vertical:"top" };
   for (const col of ["D","E","F","G"]) ws.getColumn(col).numFmt = "#,##0.00";
   ws.getCell("C1").numFmt = "@";
   for (let i=first; i<=Math.max(last, first+9); i++) ws.getCell(`D${i}`).fill = {type:"pattern",pattern:"solid",fgColor:{argb:"FFDCE9F7"}};
@@ -893,7 +898,7 @@ function addSheet(wb, sheetName, title, rows){
     for (const col of ["D","E","F","G"]) t.getCell(col).value = { formula:`SUM(${col}${first}:${col}${last})` };
     t.eachCell(c => { c.font={bold:true}; c.border={top:{style:"medium"}}; });
   }
-  ws.autoFilter = { from:"A2", to:`I${Math.max(last,2)}` };
+  ws.autoFilter = { from:"A2", to:`O${Math.max(last,2)}` };
   ws.getColumn("G").font = { bold:true };
   ws.getCell("G2").font = { bold:true };
   return ws;
