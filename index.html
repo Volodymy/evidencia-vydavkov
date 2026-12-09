@@ -945,6 +945,7 @@ const fmtBatch = iso => { const [y,m,d] = iso.split("-"); return `${+d}.${+m}.${
 // č. faktúry: číslo ako číslo (ako v súbore), inak text
 const invNo = v => { const t = String(v??"").trim(); return /^[1-9]\d{0,14}$/.test(t) ? Number(t) : t; };
 
+const UNPAID_LABEL = "Na úhradu – ešte nie sú v platbe (v stĺpci Data je splatnosť)";
 function buildRegisterSheet(wb, sheetName, rows){
   const ws = wb.addWorksheet(sheetName.slice(0,31), { views:[{ state:"frozen", ySplit:1 }] });
   ws.properties.defaultRowHeight = 15;
@@ -983,6 +984,15 @@ function buildRegisterSheet(wb, sheetName, rows){
     if(i===0) orangeRow("", false);
     batchSort(paid.filter(r=>r.uhrada===d)).forEach((r, j) => addInvoice(r, j===0 ? d : null, j===0));
   });
+  // neuhradené faktúry na konci, ako v aplikácii; v stĺpci Data je splatnosť (červenou)
+  const unpaid = rows.filter(r=>!r.uhrada).sort((a,b)=>String(a.datum_splatnosti||"9").localeCompare(String(b.datum_splatnosti||"9")) || prevRank(a.prevadzka)-prevRank(b.prevadzka));
+  if(unpaid.length){
+    if(dates.length) orangeRow("", false);
+    orangeRow(`                                  ${state.firma}  ${UNPAID_LABEL}`, dates.length>0);
+    if(!dates.length) orangeRow("", false);
+    unpaid.forEach((r, j) => { addInvoice(r, null, j===0);
+      const c = ws.lastRow.getCell(1); c.value = toDate(r.datum_splatnosti); c.font = { name:"Calibri", size:11, color:{ argb:"FFC00000" } }; });
+  }
   ws.getColumn(1).numFmt = "d.m.yyyy";
   for (const c of [6,7]) ws.getColumn(c).numFmt = "0.00";
   return ws;
@@ -1009,14 +1019,14 @@ $("#exportRegBtn").onclick = async () => {
   const y = $("#period").value.slice(0,4);
   const rows = await loadRegister();
   const paid = rows.filter(r=>r.uhrada);
-  if(!paid.length) return toast("У реєстрі ще немає жодної платби");
+  if(!rows.length) return toast("У реєстрі ще немає жодної фактури");
   const wb = new ExcelJS.Workbook(); wb.creator = "Evidencia výdavkov";
   const last = paid.map(r=>r.uhrada).sort().pop();
-  buildRegisterSheet(wb, fmtBatch(last), rows);   // hárok sa volá podľa poslednej platby, napr. «2.12.2026»
+  buildRegisterSheet(wb, last ? fmtBatch(last) : "Na úhradu", rows);   // hárok sa volá podľa poslednej platby, napr. «2.12.2026»
   buildDirectorySheet(wb);
   await downloadWb(wb, `${state.firma.replace(/\s+/g,"_")}_register_platieb_${y}.xlsx`);
   const un = rows.length - paid.length;
-  if(un) toast(`${un} faktúr ešte nie je v žiadnej platbe — v Exceli nie sú`, 5000);
+  if(un) toast(`${un} neuhradených faktúr je na konci súboru v bloku «Na úhradu»`, 5000);
 };
 
 /* ================= IMPORT REGISTRA Z EXCELU ================= */
@@ -1063,6 +1073,7 @@ async function importRegister(file){
   ws.eachRow((row, n) => {
     if(n===1) return;
     const vals = row.values; // 1-based
+    if(vals.slice(1,15).map(cellVal).some(v => typeof v==="string" && /na\s+úhradu/i.test(v))){ batch = null; return; } // neuhradené sa neimportujú ako zaplatené
     const head = vals.slice(1,15).map(cellVal).find(v => typeof v==="string" && /s\.r\.o\.\s+\d{1,2}\.\s*\d{1,2}\.\s*\d{4}/.test(v));
     if(head){ batch = excelDate(head.match(/\d{1,2}\.\s*\d{1,2}\.\s*\d{4}/)[0]); return; }
     const partner = txt(vals[4]); const bez = evalNum(vals[6]), sdph = evalNum(vals[7]);
