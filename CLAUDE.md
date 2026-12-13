@@ -16,3 +16,6 @@ Evidencia výdavkov: сканування фактур → облік витра
 - Backend: Supabase (база, storage, edge function `supabase/functions/inv-extract`).
 - Міграції БД: `supabase/migrations/*.sql` (виконуються вручну в Supabase → SQL Editor).
 - Інтерфейс і тексти для користувача: словацькою/українською, як у наявному коді.
+
+## Стан і журнал (agents-os)
+- Що зараз — `STATE.md` (до 40 рядків, правити лише точково через Edit). Зроблене — рядком у `HISTORY.md`: `python3 .claude/hooks/agents-os/state.py add "done: ..."`.
