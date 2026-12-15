@@ -481,6 +481,7 @@ const PREV_RULES = [
   { re:/^vnet/, prev:"Slnečnice", always:true, spec:"internet", label:"VNET = internet Slnečnice (vždy)" },
   { re:/^cooltransport/, prev:"Nivy/Slnečnice", label:"Cool Transport bez uvedenej prevádzky → Nivy/Slnečnice" },
   { re:/^messer/, prev:"Nivy/Slnečnice", label:"Messer Tatragas bez uvedenej prevádzky → Nivy/Slnečnice" },
+  { re:/^ticketservice/, prev:"Nivy/Slnečnice", label:"Ticket Service bez uvedenej prevádzky → Nivy/Slnečnice" },
 ];
 function fillForm(item, x){
   const ico = (x.supplier?.ico || "").replace(/\D/g,"") || null;
