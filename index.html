@@ -475,6 +475,12 @@ async function runItem(item){
   renderQueue();
 }
 
+// pevné pravidlá od účtovníčky (platia, keď na faktúre nie je prevádzka; «always» = vždy)
+const PREV_RULES = [
+  { re:/^eurozel/, prev:"Nivy", label:"Eurozel bez uvedenej prevádzky → Nivy" },
+  { re:/^vnet/, prev:"Slnečnice", always:true, spec:"internet", label:"VNET = internet Slnečnice (vždy)" },
+  { re:/^cooltransport/, prev:"Nivy/Slnečnice", label:"Cool Transport bez uvedenej prevádzky → Nivy/Slnečnice" },
+];
 function fillForm(item, x){
   const ico = (x.supplier?.ico || "").replace(/\D/g,"") || null;
   const known = findSupplier(ico, x.supplier?.name);
@@ -486,7 +492,10 @@ function fillForm(item, x){
   if(base!=null && vat!=null && total!=null && Math.abs(base+vat-total) > 0.02) warnings.push(`Сума не сходиться: ${fmtNum(base)} + ${fmtNum(vat)} ≠ ${fmtNum(total)}`);
   if(x.currency && x.currency.toUpperCase()!=="EUR") warnings.push(`Валюта документа: ${x.currency}`);
   // všetko z aktuálneho dokladu (pamäť dodávateľa sa nepoužíva)
-  const prevX = matchPrev(x.prevadzka) || prevFromText(x.final_recipient) || "";
+  const rule = PREV_RULES.find(r => r.re.test(nameKey(x.supplier?.name)));
+  const prevDoc = matchPrev(x.prevadzka) || prevFromText(x.final_recipient) || "";
+  const prevX = (rule?.always ? matchPrev(rule.prev) : prevDoc || matchPrev(rule?.prev)) || "";
+  if(rule && (rule.always || !prevDoc)) warnings.push(`Prevádzka podľa pravidla: ${rule.label}`);
   const catId = catForPrev(prevX) || x.category_id || 1;
   item.warnings = warnings;
   item.extracted = x;
@@ -508,7 +517,7 @@ function fillForm(item, x){
     mena: (x.currency || "EUR").toUpperCase(),
     article_id: artById(x.article_id) ? x.article_id : "",
     prevadzka: prevX,
-    specifikacia: x.specifikacia || "",
+    specifikacia: x.specifikacia || rule?.spec || "",
     manazer: state.manazer,
     cfz: state.cfz,
   };
