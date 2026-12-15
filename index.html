@@ -405,7 +405,7 @@ let qid = 0;
 function addFiles(files){
   for (const file of files){
     const item = { id:++qid, file, status:"wait", error:null, form:null, warnings:[], previewUrl:null, b64:null, mediaType:null, path:null, dup:null };
-    state.queue.unshift(item);
+    state.queue.push(item);   // v poradí, ako boli poslané
     runItem(item);
   }
   renderQueue();
@@ -622,7 +622,7 @@ $("#queue").addEventListener("input", e => {
 
 $("#saveAllBtn").onclick = async () => {
   for (const card of $$("[data-card]")){ const it=state.queue.find(i=>i.id==card.dataset.card); if(it?.status==="ready") readForm(it, card); }
-  const ready = state.queue.filter(i=>i.status==="ready");
+  const ready = state.queue.filter(i=>i.status==="ready").sort((a,b)=>a.id-b.id); // ukladá v poradí poslania -> v tabuľke po poradí
   for (const it of ready) await saveItem(it);
   renderQueue();
 };
