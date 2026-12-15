@@ -662,7 +662,9 @@ $("#saveAllBtn").onclick = async () => {
   const ready = state.queue.filter(i=>i.status==="ready" && !i.negative && !i.dup).sort((a,b)=>a.id-b.id); // duplikáty a dobropisy len ručne
   const skipped = state.queue.filter(i=>i.status==="ready" && (i.negative || i.dup)).length;
   if(skipped) toast(`${skipped} kariet preskočených (duplikát alebo dobropis) — skontrolujte a uložte ručne`, 6000); // ukladá v poradí poslania -> v tabuľke po poradí
-  for (const it of ready) await saveItem(it);
+  let dupSkip = 0;
+  for (const it of ready){ await checkDup(it); if(it.dup){ dupSkip++; continue; } await saveItem(it); } // znova overí aj voči práve uloženým
+  if(dupSkip) toast(`${dupSkip} duplikátov neuložených — sú označené v karte`, 6000);
   renderQueue();
 };
 
