@@ -171,7 +171,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
       <div class="row small" style="margin-bottom:8px" id="bulkBar">
         <span class="muted">Позначені:</span>
         <input type="date" id="bulkDate" class="inp" style="width:auto;padding:5px 8px">
-        <button class="btn" id="pickDueBtn" title="Позначає неоплачені фактури зі splatnosťou в тижні платби: неділя–субота (для середи 16.12 це 13.12–19.12)">Вибрати фактури тижня</button>
+        <button class="btn" id="pickDueBtn" title="Позначає неоплачені фактури зі splatnosťou до суботи тижня платби (для середи 16.12: тиждень 13.12–19.12, плюс прострочені й без дати — вони з позначкою ⚠)">Вибрати фактури тижня</button>
         <button class="btn" id="bulkPayBtn" title="Позначені фактури потраплять у блок «S7 s.r.o. дата» (платби зазвичай у середу)">Додати в платбу</button>
         <button class="btn" id="bulkMoveBtn">Перенести в іншу таблицю</button>
         <button class="btn" id="fixCatBtn" style="display:none;border-color:var(--err);color:var(--err)"></button>
@@ -243,12 +243,12 @@ const dlg = $("#dlg");
 const state = { user:null, isAdmin:false, categories:[], suppliers:[], invoices:[], tableCat:1, prevadzka:"", queue:[],
   articles:[], prevadzky:[], cfz:"CMI FAST FOOD", manazer:"", firma:"S7 s.r.o." };
 // Prevádzky ako v «S7 s.r.o. register platieb 2026» (poradie = poradie v bloku platby)
-const DEFAULT_PREV = ["Slnečnice","Nivy","Nitra/Promenáda","Nitra","Nivy/Slnečnice","Admin"];
+const DEFAULT_PREV = ["Slnečnice","Nivy","Nitra CK","Nitra P","Admin","Nivy/Slnečnice"];
 const PREV_HINTS = {
   "Slnečnice":"prevádzka Retail Park Slnečnice, Bratislava-Petržalka",
   "Nivy":"prevádzka Mlynské Nivy / Tržnica Nivy, Bratislava",
-  "Nitra/Promenáda":"prevádzka Nitra Promenáda (Living Park, Nitra)",
-  "Nitra":"centrálna kuchyňa / výroba Nitra",
+  "Nitra P":"prevádzka Nitra Promenáda (Living Park, Nitra)",
+  "Nitra CK":"Nitra centrálna kuchyňa / výroba Nitra",
   "Nivy/Slnečnice":"spoločné náklady oboch bratislavských prevádzok (software, internet, marketing, účtovníctvo, doprava surovín, CO2)",
   "Admin":"administratívne platby firmy (licenčné poplatky, poplatky mestu, administratívne služby)",
 };
@@ -280,7 +280,8 @@ function findSupplier(ico, name){
 const isoAdd = (iso, n) => { const d = new Date(iso+"T12:00:00"); d.setDate(d.getDate()+n); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
 const weekFrom = wed => wed ? isoAdd(wed, -3) : null;
 const dueLimit = wed => wed ? isoAdd(wed, 3) : null;
-const inPayment = (r, wed) => !r.uhrada && !!wed && !!r.datum_splatnosti && r.datum_splatnosti >= weekFrom(wed) && r.datum_splatnosti <= dueLimit(wed);
+// do platby: splatnosť do soboty daného týždňa (aj po splatnosti a bez dátumu – tie majú poznámku na kontrolu)
+const inPayment = (r, wed) => !r.uhrada && !!wed && (!r.datum_splatnosti || r.datum_splatnosti <= dueLimit(wed));
 // najbližšia streda (platby sa robia v stredu)
 const nextWednesday = () => { const d=new Date(); d.setDate(d.getDate()+((3-d.getDay()+7)%7)); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
 function articleOptions(sel){
@@ -291,17 +292,19 @@ function articleOptions(sel){
 // Prevádzka -> evidencia (Nivy/Slnečnice -> Nivy, Nitra/Promenáda -> Nitra)
 function catForPrev(p){
   const first = String(p||"").split(/[\/\s]/)[0].trim().toLowerCase(); if(!first) return null;
+  if(first==="admin") return state.categories.find(c=>c.name.toLowerCase()==="nivy")?.id ?? null;   // Admin aj Nivy/Slnečnice -> tabuľka Nivy
   return state.categories.find(c=>c.name.toLowerCase()===first)?.id ?? null;
 }
 // odpoveď Claude "Nivy/Slnečnice (spoločné…)" -> "Nivy/Slnečnice"
 const normP = v => String(v||"").normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s*\(.*$/,"").replace(/\s*\/\s*/g,"/").trim();
-const matchPrev = v => { const s = normP(v); if(!s) return ""; return state.prevadzky.find(p => normP(p)===s) || ""; };
+const PREV_ALIAS = { "nitra":"Nitra CK", "nitra/promenada":"Nitra P", "nitra promenada":"Nitra P", "nitra centralna kuchyna":"Nitra CK", "slnecnice/nivy":"Nivy/Slnečnice" };
+const matchPrev = v => { const s = normP(v); if(!s) return ""; return state.prevadzky.find(p => normP(p)===s) || state.prevadzky.find(p => p===PREV_ALIAS[s]) || ""; };
 // záloha: prevádzka z textu «Konečný príjemca» / miesta dodania
 const prevFromText = t => { const s = normP(t).replace(/[^a-z0-9]+/g," ");
-  if(/promenad|living park/.test(s)) return matchPrev("Nitra/Promenáda");
+  if(/promenad|living park/.test(s)) return matchPrev("Nitra P");
   const sl = /slnecnic|retail park|petrzalk/.test(s), nv = /nivy|mlynsk/.test(s);
   if(sl && nv) return matchPrev("Nivy/Slnečnice"); if(sl) return matchPrev("Slnečnice"); if(nv) return matchPrev("Nivy");
-  if(/nitra/.test(s)) return matchPrev("Nitra"); return ""; };
+  if(/nitra/.test(s)) return matchPrev("Nitra CK"); return ""; };
 const prevOptions = sel => `<option value="">—</option>` + [...state.prevadzky, ...(sel && !state.prevadzky.includes(sel) ? [sel] : [])].map(p=>`<option ${p===sel?"selected":""}>${esc(p)}</option>`).join("");
 
 function toast(msg, ms=3000){
@@ -365,7 +368,7 @@ async function loadRefs(){
   state.prevadzka = setting("prevadzka") ?? "";
   try{ state.prevadzky = JSON.parse(setting("prevadzky") || "[]"); }catch{ state.prevadzky = []; }
   // starý zoznam (Nitra Promenáda, Nitra centrálna kuchyňa) -> zoznam z registra platieb
-  if(!state.prevadzky.length || state.prevadzky.includes("Nitra centrálna kuchyňa") || state.prevadzky.includes("Nitra Promenáda")){
+  if(!state.prevadzky.length || state.prevadzky.includes("Nitra centrálna kuchyňa") || state.prevadzky.includes("Nitra Promenáda") || state.prevadzky.includes("Nitra/Promenáda") || state.prevadzky.includes("Nitra")){
     state.prevadzky = [...DEFAULT_PREV];
     sb.from("inv_settings").upsert([{ key:"prevadzky", value:JSON.stringify(DEFAULT_PREV) }]).then(()=>{});
   }
@@ -515,7 +518,15 @@ function fillForm(item, x){
   if(x.final_recipient) warnings.push(`Konečný príjemca na doklade: ${x.final_recipient}`);
   if(!prevX) warnings.push("Prevádzka nie je na doklade jasná — vyberte ju (podľa nej sa určí tabuľka)");
   if(!item.form.druh_platby) warnings.push("Druh platby / položka sa z dokladu nedá určiť — vyberte článok");
-  if(item.form.prevadzka==="Admin" && !item.form.poznamka) item.form.poznamka = "admin";
+  // poznámky na kontrolu (faktúra sa zapíše normálne)
+  const notes = [];
+  const wed = nextWednesday();
+  if(item.form.datum_splatnosti && item.form.datum_splatnosti < weekFrom(wed)) notes.push(`po splatnosti (spl. ${fmtDate(item.form.datum_splatnosti)}) – skontrolovať, či nebola zaplatená`);
+  if(!item.form.datum_splatnosti && !isCash) notes.push("bez dátumu splatnosti – skontrolovať");
+  if(item.form.datum && item.form.datum.slice(0,7) < item.form.obdobie) notes.push(`FA z ${fmtDate(item.form.datum)} (starší mesiac)`);
+  if(item.form.prevadzka==="Admin") notes.unshift("admin");
+  item.form.poznamka = notes.join("; ");
+  if(Number(total) < 0){ item.negative = true; warnings.push("Mínusová faktúra (dobropis) – do evidencie sa nezapisuje, «Zberegti vsi» ju preskočí"); }
   item.knownSupplier = !!known;
 }
 
@@ -625,7 +636,7 @@ $("#queue").addEventListener("input", e => {
 
 $("#saveAllBtn").onclick = async () => {
   for (const card of $$("[data-card]")){ const it=state.queue.find(i=>i.id==card.dataset.card); if(it?.status==="ready") readForm(it, card); }
-  const ready = state.queue.filter(i=>i.status==="ready").sort((a,b)=>a.id-b.id); // ukladá v poradí poslania -> v tabuľke po poradí
+  const ready = state.queue.filter(i=>i.status==="ready" && !i.negative).sort((a,b)=>a.id-b.id); // ukladá v poradí poslania -> v tabuľke po poradí
   for (const it of ready) await saveItem(it);
   renderQueue();
 };
@@ -723,7 +734,7 @@ function renderRegister(){
       <td>${esc(cleanName(r.dodavatel))}</td><td>${esc(r.cislo_dokladu||r.vs||"")}</td>
       <td class="n">${fmtNum(regBez(r))}</td><td class="n"><b>${fmtNum(r.celkom)}</b></td><td>${esc((r.mena||"EUR").toLowerCase())}</td>
       <td>${esc(r.cfz||state.cfz)}</td><td>${esc(p.type)}</td><td>${esc(p.item)}</td><td>${esc(r.item_additional||"")}</td>
-      <td>${esc(r.manazer||"")}</td><td class="small">${esc(r.specifikacia||"")}</td>
+      <td>${esc(r.manazer||"")}</td><td class="small">${esc(r.specifikacia||"")}${r.poznamka && r.poznamka!=="admin" ? `<div class="small" style="color:var(--err)">⚠ ${esc(r.poznamka)}</div>` : ""}</td>
       <td><input type="date" value="${r.uhrada||""}" data-uhrada="${r.id}"></td>
       <td>${r.file_path?`<button class="iconbtn" title="Скан" data-scan="${r.id}">📎</button>`:""}<button class="iconbtn" title="Редагувати" data-edit="${r.id}">✎</button><button class="iconbtn" title="Видалити" data-del="${r.id}">🗑</button></td></tr>`; };
   const unpaid = rows.filter(r=>!r.uhrada).sort((a,b)=>prevRank(a.prevadzka)-prevRank(b.prevadzka) || String(a.datum_splatnosti||"9").localeCompare(String(b.datum_splatnosti||"9")) || a.id-b.id), paid = rows.filter(r=>r.uhrada);
@@ -872,7 +883,7 @@ $("#pickDueBtn").onclick = () => {
   const ids = new Set(pick.map(r=>String(r.id)));
   $$(".chk").forEach(c => c.checked = ids.has(c.value));
   const sum = fmtNum(r2(pick.reduce((a,r)=>a+(+r.celkom||0),0)));
-  toast(pick.length ? `Платба ${fmtDate(wed)}: ${pick.length} faktúr зі splatnosťou ${fmtDate(weekFrom(wed))}–${fmtDate(dueLimit(wed))} · ${sum} €. Перевірте і натисніть «Додати в платбу».` : `Немає неоплачених фактур зі splatnosťou ${fmtDate(weekFrom(wed))}–${fmtDate(dueLimit(wed))}`, 7000);
+  toast(pick.length ? `Платба ${fmtDate(wed)}: ${pick.length} faktúr зі splatnosťou до ${fmtDate(dueLimit(wed))} (тиждень ${fmtDate(weekFrom(wed))}–${fmtDate(dueLimit(wed))}; прострочені й без дати — з позначкою ⚠) · ${sum} €. Перевірте і натисніть «Додати в платбу».` : `Немає неоплачених фактур зі splatnosťou до ${fmtDate(dueLimit(wed))}`, 7000);
 };
 $("#bulkDate").addEventListener("change", () => { if(state.tableCat==="reg") renderRegister(); });
 $("#bulkMoveBtn").onclick = () => {
