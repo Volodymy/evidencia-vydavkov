@@ -45,12 +45,17 @@ const Extracted = z.object({
   prevadzka: z.string().nullable(),
   final_recipient: z.string().nullable(),
   specifikacia: z.string(),
+  pages: z.string().nullable().describe("strany v PDF, kde je tento doklad, napr. \"1-2\""),
   warnings: z.array(z.string()),
 });
+
+// jeden súbor (PDF sken) môže obsahovať viac faktúr
+const Result = z.object({ invoices: z.array(Extracted) });
 
 const SYSTEM = `Si účtovný asistent. Z obrázka alebo PDF slovenského účtovného dokladu (faktúra, pokladničný doklad / bloček, dobropis) vytiahni údaje presne podľa schémy.
 
 Pravidlá:
+- Súbor môže obsahovať VIAC dokladov (napr. naskenované viaceré faktúry v jednom PDF, často EU Poultry s.r.o.). Prejdi VŠETKY strany a každú faktúru vráť ako samostatnú položku v poli invoices, v poradí ako idú v súbore. Faktúra na viacerých stranách je jedna položka. Dodacie listy, objednávky, prílohy a súpisy bez vlastného čísla faktúry nevracaj ako samostatné doklady. Pri každej uveď pages.
 - Dodávateľ = ten, kto vystavil doklad (nie odberateľ). Odberateľ je zvyčajne S7 s.r.o.
 - IČO je 8 číslic (bez medzier), DIČ 10 číslic, IČ DPH v tvare SK + 10 číslic. IBAN bez medzier.
 - Dátumy vráť ako YYYY-MM-DD. Na slovenských dokladoch je formát DD.MM.RRRR.
@@ -63,7 +68,7 @@ Pravidlá:
 - category_id: vyber kategóriu výdavku zo zoznamu nižšie podľa obsahu dokladu; ak si nie si istý, vráť null.
 - article_id: vyber najvhodnejší článok nákladov (Článok) zo zoznamu nižšie. Suroviny, potraviny, nápoje, obaľovacie zmesi, tovar na predaj -> "other supplier". Nájomné a zálohy na energie v rámci nájmu -> rental expenses. Obaly, čistiace prostriedky, hygienické potreby pre prevádzku -> auxiliary materials. Ak si nie si istý, vráť null.
 - final_recipient: konečný príjemca / miesto dodania / prevádzka uvedená na doklade (adresa), ak je uvedená.
-- prevadzka: vyber prevádzku zo zoznamu nižšie podľa konečného príjemcu, miesta dodania alebo textu dokladu (napr. "Mlynské Nivy" -> Nivy, "Nitra" -> Nitra). Ak nie je zrejmá, vráť null.
+- prevadzka: vyber prevádzku zo zoznamu nižšie podľa konečného príjemcu, miesta dodania alebo textu dokladu (napr. "Mlynské Nivy" -> Nivy, "Retail Park Slnečnice" -> Slnečnice, "Promenáda" / "Living Park" -> Nitra P, centrálna kuchyňa Nitra -> Nitra CK). Ak nie je zrejmá, vráť null.
 - specifikacia: krátky popis po slovensky (2–6 slov), čo bolo fakturované, v štýle: "suroviny - mrazené", "suroviny - suchý sklad", "suroviny - zelenina", "obaľovacie zmesi", "nápoje", "obalový materiál, čistiace prostriedky", "nájomné za gastro prevádzku 12.2026", "media 10.2026", "internet", "servisné práce".`;
 
 Deno.serve(async (req) => {
@@ -119,21 +124,22 @@ Deno.serve(async (req) => {
   try {
     const response = await client.beta.messages.parse({
       model: "claude-opus-5-5",
-      max_tokens: 8000,
+      max_tokens: 32000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      output_config: { effort: "low", format: betaZodOutputFormat(Extracted) },
+      output_config: { effort: "low", format: betaZodOutputFormat(Result) },
       system: SYSTEM,
       messages: [{
         role: "user",
-        content: [fileBlock, { type: "text", text: `Kategórie výdavkov:\n${catText}\n\nČlánky nákladov (id = skupina / položka):\n${artText}\n\nPrevádzky: ${prevText}\n\nVytiahni údaje z tohto dokladu.` }],
+        content: [fileBlock, { type: "text", text: `Kategórie výdavkov:\n${catText}\n\nČlánky nákladov (id = skupina / položka):\n${artText}\n\nPrevádzky: ${prevText}\n\nVytiahni údaje zo všetkých dokladov v tomto súbore.` }],
       }],
     });
 
     if (response.stop_reason === "refusal") return json({ error: "Model odmietol spracovať doklad" }, 422);
     if (response.stop_reason === "max_tokens") return json({ error: "Odpoveď bola príliš dlhá" }, 422);
-    if (!response.parsed_output) return json({ error: "Nepodarilo sa rozpoznať údaje" }, 422);
-    return json({ data: response.parsed_output });
+    const invoices = response.parsed_output?.invoices ?? [];
+    if (!invoices.length) return json({ error: "Nepodarilo sa rozpoznať údaje" }, 422);
+    return json({ data: invoices[0], invoices });
   } catch (error) {
     if (error instanceof Anthropic.AuthenticationError) return json({ error: `Neplatný ANTHROPIC_API_KEY (kľúč začína „${apiKey.slice(0, 10)}…“, dĺžka ${apiKey.length})` }, 500);
     if (error instanceof Anthropic.RateLimitError) return json({ error: "Príliš veľa požiadaviek, skúste o chvíľu" }, 429);

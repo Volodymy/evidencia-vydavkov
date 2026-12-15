@@ -466,9 +466,19 @@ async function runItem(item){
       throw new Error(msg);
     }
     if(data?.error) throw new Error(data.error);
-    fillForm(item, data.data);
+    const list = data.invoices?.length ? data.invoices : [data.data];
+    fillForm(item, list[0]);
     item.status = "ready";
-    await checkDup(item);
+    // viac faktúr v jednom PDF -> každá samostatná karta (rovnaký sken), v poradí za touto
+    const extra = list.slice(1).map((x, k) => {
+      const it = { ...item, id: item.id + (k+1)/100, warnings:[], dup:null, form:null };
+      fillForm(it, x); it.status = "ready"; return it;
+    });
+    if(list.length > 1){
+      [item, ...extra].forEach((it, k) => it.warnings.unshift(`Faktúra ${k+1} z ${list.length} v jednom súbore${list[k].pages ? ` (strana ${list[k].pages})` : ""}`));
+      state.queue.splice(state.queue.indexOf(item)+1, 0, ...extra);
+    }
+    for (const it of [item, ...extra]) await checkDup(it);
   } catch(e){
     item.status = "error"; item.error = e.message || String(e);
   }
@@ -622,7 +632,7 @@ $("#queue").addEventListener("click", async e => {
   if(t.dataset.retry){ const it=find(t.dataset.retry); it.error=null; runItem(it); return; }
   if(t.dataset.drop){
     const it=find(t.dataset.drop);
-    if(it.path) sb.storage.from(BUCKET).remove([it.path]);
+    if(it.path && !state.queue.some(o=>o!==it && o.path===it.path)) sb.storage.from(BUCKET).remove([it.path]);
     state.queue = state.queue.filter(i=>i!==it); renderQueue(); return;
   }
   if(t.dataset.save){ const it=find(t.dataset.save); readForm(it, t.closest("[data-card]")); await saveItem(it); renderQueue(); }
