@@ -302,7 +302,7 @@ const matchPrev = v => { const s = normP(v); if(!s) return ""; return state.prev
 // záloha: prevádzka z textu «Konečný príjemca» / miesta dodania
 const prevFromText = t => { const s = normP(t).replace(/[^a-z0-9]+/g," ");
   if(/promenad|living park/.test(s)) return matchPrev("Nitra P");
-  const sl = /slnecnic|retail park|petrzalk/.test(s), nv = /nivy|mlynsk/.test(s);
+  const sl = /slnecnic|retail park|petrzalk|zuzany chal|chalupk|chalupov/.test(s), nv = /nivy|mlynsk/.test(s);
   if(sl && nv) return matchPrev("Nivy/Slnečnice"); if(sl) return matchPrev("Slnečnice"); if(nv) return matchPrev("Nivy");
   if(/nitra/.test(s)) return matchPrev("Nitra CK"); return ""; };
 const prevOptions = sel => `<option value="">—</option>` + [...state.prevadzky, ...(sel && !state.prevadzky.includes(sel) ? [sel] : [])].map(p=>`<option ${p===sel?"selected":""}>${esc(p)}</option>`).join("");
@@ -506,7 +506,9 @@ function fillForm(item, x){
   // všetko z aktuálneho dokladu (pamäť dodávateľa sa nepoužíva)
   const rule = PREV_RULES.find(r => r.re.test(nameKey(x.supplier?.name)));
   const prevDoc = matchPrev(x.prevadzka) || prevFromText(x.final_recipient) || "";
-  const prevX = (rule?.always ? matchPrev(rule.prev) : prevDoc || matchPrev(rule?.prev)) || "";
+  // nevieme určiť -> Admin (tabuľka Nivy) s poznámkou na kontrolu
+  const prevX = (rule?.always ? matchPrev(rule.prev) : prevDoc || matchPrev(rule?.prev)) || matchPrev("Admin") || "";
+  const prevUnknown = !rule && !prevDoc;
   if(rule && (rule.always || !prevDoc)) warnings.push(`Prevádzka podľa pravidla: ${rule.label}`);
   const catId = catForPrev(prevX) || x.category_id || 1;
   item.warnings = warnings;
@@ -537,7 +539,7 @@ function fillForm(item, x){
   item.form.druh_platby = ap.type || "";
   item.form.polozka = ap.item || "";
   if(x.final_recipient) warnings.push(`Konečný príjemca na doklade: ${x.final_recipient}`);
-  if(!prevX) warnings.push("Prevádzka nie je na doklade jasná — vyberte ju (podľa nej sa určí tabuľka)");
+  if(prevUnknown) warnings.push("Prevádzka nie je na doklade — zapísané ako Admin (tabuľka Nivy), skontrolujte");
   if(!item.form.druh_platby) warnings.push("Druh platby / položka sa z dokladu nedá určiť — vyberte článok");
   // poznámky na kontrolu (faktúra sa zapíše normálne)
   const notes = [];
@@ -545,7 +547,7 @@ function fillForm(item, x){
   if(item.form.datum_splatnosti && item.form.datum_splatnosti < weekFrom(wed)) notes.push(`po splatnosti (spl. ${fmtDate(item.form.datum_splatnosti)}) – skontrolovať, či nebola zaplatená`);
   if(!item.form.datum_splatnosti && !isCash) notes.push("bez dátumu splatnosti – skontrolovať");
   if(item.form.datum && item.form.datum.slice(0,7) < item.form.obdobie) notes.push(`FA z ${fmtDate(item.form.datum)} (starší mesiac)`);
-  if(item.form.prevadzka==="Admin") notes.unshift("admin");
+  if(prevUnknown) notes.unshift("prevádzka nie je na faktúre – skontrolovať");
   item.form.poznamka = notes.join("; ");
   if(Number(total) < 0){ item.negative = true; warnings.push("Mínusová faktúra (dobropis) – do evidencie sa nezapisuje, «Zberegti vsi» ju preskočí"); }
   item.knownSupplier = !!known;
@@ -657,7 +659,9 @@ $("#queue").addEventListener("input", e => {
 
 $("#saveAllBtn").onclick = async () => {
   for (const card of $$("[data-card]")){ const it=state.queue.find(i=>i.id==card.dataset.card); if(it?.status==="ready") readForm(it, card); }
-  const ready = state.queue.filter(i=>i.status==="ready" && !i.negative).sort((a,b)=>a.id-b.id); // ukladá v poradí poslania -> v tabuľke po poradí
+  const ready = state.queue.filter(i=>i.status==="ready" && !i.negative && !i.dup).sort((a,b)=>a.id-b.id); // duplikáty a dobropisy len ručne
+  const skipped = state.queue.filter(i=>i.status==="ready" && (i.negative || i.dup)).length;
+  if(skipped) toast(`${skipped} kariet preskočených (duplikát alebo dobropis) — skontrolujte a uložte ručne`, 6000); // ukladá v poradí poslania -> v tabuľke po poradí
   for (const it of ready) await saveItem(it);
   renderQueue();
 };
