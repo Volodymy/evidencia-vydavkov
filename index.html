@@ -291,7 +291,14 @@ function catForPrev(p){
   return state.categories.find(c=>c.name.toLowerCase()===first)?.id ?? null;
 }
 // odpoveď Claude "Nivy/Slnečnice (spoločné…)" -> "Nivy/Slnečnice"
-const matchPrev = v => { const s = String(v||"").trim(); return state.prevadzky.find(p => s===p || s.startsWith(p+" (")) || ""; };
+const normP = v => String(v||"").normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s*\(.*$/,"").replace(/\s*\/\s*/g,"/").trim();
+const matchPrev = v => { const s = normP(v); if(!s) return ""; return state.prevadzky.find(p => normP(p)===s) || ""; };
+// záloha: prevádzka z textu «Konečný príjemca» / miesta dodania
+const prevFromText = t => { const s = normP(t).replace(/[^a-z0-9]+/g," ");
+  if(/promenad|living park/.test(s)) return matchPrev("Nitra/Promenáda");
+  const sl = /slnecnic|retail park|petrzalk/.test(s), nv = /nivy|mlynsk/.test(s);
+  if(sl && nv) return matchPrev("Nivy/Slnečnice"); if(sl) return matchPrev("Slnečnice"); if(nv) return matchPrev("Nivy");
+  if(/nitra/.test(s)) return matchPrev("Nitra"); return ""; };
 const prevOptions = sel => `<option value="">—</option>` + [...state.prevadzky, ...(sel && !state.prevadzky.includes(sel) ? [sel] : [])].map(p=>`<option ${p===sel?"selected":""}>${esc(p)}</option>`).join("");
 
 function toast(msg, ms=3000){
@@ -473,7 +480,7 @@ function fillForm(item, x){
   if(base!=null && vat!=null && total!=null && Math.abs(base+vat-total) > 0.02) warnings.push(`Сума не сходиться: ${fmtNum(base)} + ${fmtNum(vat)} ≠ ${fmtNum(total)}`);
   if(x.currency && x.currency.toUpperCase()!=="EUR") warnings.push(`Валюта документа: ${x.currency}`);
   // všetko z aktuálneho dokladu (pamäť dodávateľa sa nepoužíva)
-  const prevX = matchPrev(x.prevadzka) || "";
+  const prevX = matchPrev(x.prevadzka) || prevFromText(x.final_recipient) || "";
   const catId = catForPrev(prevX) || x.category_id || 1;
   item.warnings = warnings;
   item.extracted = x;
