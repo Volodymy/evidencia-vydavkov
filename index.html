@@ -472,7 +472,9 @@ function fillForm(item, x){
   const warnings = [...(x.warnings||[])];
   if(base!=null && vat!=null && total!=null && Math.abs(base+vat-total) > 0.02) warnings.push(`Сума не сходиться: ${fmtNum(base)} + ${fmtNum(vat)} ≠ ${fmtNum(total)}`);
   if(x.currency && x.currency.toUpperCase()!=="EUR") warnings.push(`Валюта документа: ${x.currency}`);
-  const catId = known?.category_id || x.category_id || 1;
+  // všetko z aktuálneho dokladu (pamäť dodávateľa sa nepoužíva)
+  const prevX = matchPrev(x.prevadzka) || "";
+  const catId = catForPrev(prevX) || x.category_id || 1;
   item.warnings = warnings;
   item.extracted = x;
   item.form = {
@@ -481,7 +483,7 @@ function fillForm(item, x){
     payKind: isCash ? "cash" : "fa",
     datum: x.issue_date || x.delivery_date || "",
     datum_splatnosti: x.due_date || "",
-    dodavatel: known?.name || x.supplier?.name || "",
+    dodavatel: x.supplier?.name || known?.name || "",
     ico: ico || "",
     vs: x.variable_symbol || x.invoice_number || "",
     cislo_dokladu: x.invoice_number || "",
@@ -491,21 +493,18 @@ function fillForm(item, x){
     uhrada: isCash ? (x.issue_date || "") : "",
     poznamka: "",
     mena: (x.currency || "EUR").toUpperCase(),
-    article_id: known?.article_id || (artById(x.article_id) ? x.article_id : ""),
-    prevadzka: matchPrev(x.prevadzka) || known?.prevadzka || "",
-    // pravidelný text dodávateľa (bez dátumov) má prednosť, inak návrh Claude
-    specifikacia: (known?.specifikacia && !/\d/.test(known.specifikacia) ? known.specifikacia : "") || x.specifikacia || known?.specifikacia || "",
+    article_id: artById(x.article_id) ? x.article_id : "",
+    prevadzka: prevX,
+    specifikacia: x.specifikacia || "",
     manazer: state.manazer,
     cfz: state.cfz,
   };
   const ap = artParts(item.form.article_id);
-  item.form.druh_platby = known?.druh_platby || ap.type;
-  item.form.polozka = known?.polozka || ap.item;
+  item.form.druh_platby = ap.type || "";
+  item.form.polozka = ap.item || "";
   if(x.final_recipient) warnings.push(`Konečný príjemca na doklade: ${x.final_recipient}`);
-  // tabuľka sa vždy riadi prevádzkou z dokladu (Konečný príjemca); pamäť dodávateľa je len záloha
-  { const c = catForPrev(item.form.prevadzka); if(c) item.form.category_id = c; }
-  if(known?.category_id && item.form.category_id!==known.category_id && item.form.prevadzka)
-    warnings.push(`Dodávateľ bol naposledy v tabuľke ${catName(known.category_id)}, táto faktúra ide do ${catName(item.form.category_id)} (${item.form.prevadzka})`);
+  if(!prevX) warnings.push("Prevádzka nie je na doklade jasná — vyberte ju (podľa nej sa určí tabuľka)");
+  if(!item.form.druh_platby) warnings.push("Druh platby / položka sa z dokladu nedá určiť — vyberte článok");
   if(item.form.prevadzka==="Admin" && !item.form.poznamka) item.form.poznamka = "admin";
   item.knownSupplier = !!known;
 }
