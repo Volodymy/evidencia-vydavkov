@@ -637,7 +637,9 @@ $("#queue").addEventListener("click", async e => {
     if(it.path && !state.queue.some(o=>o!==it && o.path===it.path)) sb.storage.from(BUCKET).remove([it.path]);
     state.queue = state.queue.filter(i=>i!==it); renderQueue(); return;
   }
-  if(t.dataset.save){ const it=find(t.dataset.save); readForm(it, t.closest("[data-card]")); await saveItem(it); renderQueue(); }
+  if(t.dataset.save){ const it=find(t.dataset.save); readForm(it, t.closest("[data-card]"));
+    if(Number(it.form.celkom) < 0 && !confirm("Це мінусова фактура (dobropis). Їх не записуємо. Все одно зберегти?")) return;
+    await saveItem(it); renderQueue(); }
 });
 $("#queue").addEventListener("change", e => {
   if(e.target.dataset.k==="article_id"){

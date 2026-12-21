@@ -4,3 +4,4 @@
 
 - 2026-12-13 23:07 · claude · claude/token-optimization · done: підключено agents-os (STATE.md, HISTORY.md, хуки в .claude/hooks/agents-os)
 - 2026-12-21 21:48 · claude · main · done: register guard — bulk pay won't move already-paid invoices without confirm; chkAll selects only unpaid; DB check of batches pending (Supabase connector points to FAT org)
+- 2026-12-21 21:55 · claude · main · done: register — 15.12 invoices (due<=19.12) moved to payment 16.12 (38 FA), deleted Bidfood dobropis -35; single save asks before saving negative invoice
