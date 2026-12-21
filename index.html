@@ -777,7 +777,7 @@ function renderRegister(){
         + g.map((r,i)=>line(r,i===0,d)).join(""); }).join("")}
     </tbody>`;
   $("#tableEmpty").textContent = rows.length ? "" : "Реєстр за цей рік порожній. Можна імпортувати ваш Excel у «Налаштуваннях».";
-  $("#chkAll").onchange = e => $$(".chk").forEach(c=>c.checked=e.target.checked);
+  $("#chkAll").onchange = e => { const un = new Set(rows.filter(r=>!r.uhrada).map(r=>String(r.id))); $$(".chk").forEach(c=>{ if(un.has(c.value)) c.checked=e.target.checked; }); }; // v registri len neuhradené
   $$("[data-batch]").forEach(b => b.onchange = () => { const ids = new Set(paid.filter(r=>r.uhrada===b.dataset.batch).map(r=>String(r.id))); $$(".chk").forEach(c=>{ if(ids.has(c.value)) c.checked=b.checked; }); });
 }
 
@@ -897,8 +897,21 @@ function editRow(r){
 
 const checkedIds = () => $$(".chk:checked").map(c=>+c.value);
 $("#bulkPayBtn").onclick = async () => {
-  const ids = checkedIds(); if(!ids.length) return toast("Позначте рядки");
+  let ids = checkedIds(); if(!ids.length) return toast("Позначте рядки");
   const d = $("#bulkDate").value; if(!d) return toast("Виберіть дату úhrady");
+  // ochrana: už zaplatené faktúry (staré platby, história) sa do novej platby nepresúvajú
+  const all = [...(state.regRows||[]), ...state.invoices];
+  const paidSel = ids.map(id => all.find(r=>r.id===id)).filter(r => r && r.uhrada && r.uhrada!==d);
+  if(paidSel.length){
+    const dates = [...new Set(paidSel.map(r=>fmtDate(r.uhrada)))].slice(0,5).join(", ");
+    if(!confirm(`${paidSel.length} з позначених фактур УЖЕ оплачені (платба ${dates}).\n\nOK — перенести і їх у платбу ${fmtDate(d)}\nСкасувати — додати лише неоплачені`)){
+      const skip = new Set(paidSel.map(r=>r.id)); ids = ids.filter(id=>!skip.has(id));
+      if(!ids.length) return toast("Нічого не змінено");
+    }
+  }
+  const sel = ids.map(id => all.find(r=>r.id===id)).filter(Boolean);
+  const sum = fmtNum(r2(sel.reduce((a,r)=>a+(+r.celkom||0),0)));
+  if(!confirm(`Платба ${fmtDate(d)}: ${ids.length} faktúr · ${sum} €. Записати?`)) return;
   const { error } = await sb.from("inv_invoices").update({ uhrada:d }).in("id", ids);
   if(error) return toast("Помилка: "+error.message);
   toast(`Platba ${fmtDate(d)} → ${ids.length} faktúr`); loadInvoices();
