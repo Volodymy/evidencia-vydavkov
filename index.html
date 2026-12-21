@@ -149,8 +149,6 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
       <div class="row" style="margin-top:10px">
         <button class="btn primary" id="cameraBtn">📷 Сфотографувати</button>
         <button class="btn" id="pickBtn">📁 Вибрати файли</button>
-        <label class="small" style="display:flex;align-items:center;gap:6px;margin-left:8px">Платба (середа) для нових фактур
-          <input type="date" id="payWed" class="inp" style="width:auto;padding:5px 8px"></label>
         <span style="flex:1"></span>
         <button class="btn primary hidden" id="saveAllBtn">Зберегти всі готові</button>
       </div>
@@ -285,8 +283,10 @@ const dueLimit = wed => wed ? isoAdd(wed, 3) : null;
 // do platby: splatnosť do soboty daného týždňa (aj po splatnosti a bez dátumu – tie majú poznámku na kontrolu)
 const inPayment = (r, wed) => !r.uhrada && !!wed && (!r.datum_splatnosti || r.datum_splatnosti <= dueLimit(wed));
 // najbližšia streda (platby sa robia v stredu)
-// streda platby pre nové faktúry: zvolená na karte «Додати» (napr. o týždeň neskôr pred dovolenkou), inak najbližšia
-const payWed = () => { const v = document.getElementById("payWed")?.value; return v && v >= nextWednesday() ? v : nextWednesday(); };
+// streda platby podľa splatnosti: týždeň ne–so okolo stredy (spl. 20.–26.12 → 23.12, 27.12–2.1 → 30.12);
+// po splatnosti alebo bez splatnosti → najbližšia streda
+const wedOfWeek = iso => { const d = new Date(iso+"T12:00:00"); return isoAdd(iso, 3 - d.getDay()); };
+const payWed = due => { const n = nextWednesday(); if(!due) return n; const w = wedOfWeek(due); return w > n ? w : n; };
 const nextWednesday = () => { const d=new Date(); d.setDate(d.getDate()+((3-d.getDay()+7)%7)); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
 function articleOptions(sel){
   const groups = [...new Set(state.articles.map(a=>a.grp))];
@@ -352,12 +352,6 @@ async function onSession(session){
   show("appView");
   $("#period").value = sessionStorageGet("period") || curMonth();
   $("#bulkDate").value = nextWednesday();
-  { let v = ""; try{ v = localStorage.getItem("payWed") || ""; }catch{}
-    $("#payWed").value = v && v >= nextWednesday() ? v : nextWednesday(); $("#payWed").min = nextWednesday(); }
-  $("#payWed").onchange = e => { let v = e.target.value;
-    if(v){ const d = new Date(v+"T12:00:00"); if(d.getDay()!==3){ d.setDate(d.getDate()+((3-d.getDay()+7)%7)); v = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; e.target.value = v; toast(`Платба завжди в середу → ${fmtDate(v)}`); } }
-    try{ localStorage.setItem("payWed", v); }catch{}
-    toast(`Нові фактури підуть у платбу ${fmtDate(payWed())} (сплатність до ${fmtDate(dueLimit(payWed()))})`, 5000); };
   await loadRefs();
   await loadInvoices();
 }
@@ -537,7 +531,7 @@ function fillForm(item, x){
     dph: vat ?? "",
     celkom: total ?? "",
     // faktúra ide hneď do platby najbližšej stredy (blok «S7 s.r.o. dátum» v registri); dá sa zmeniť alebo vymazať
-    uhrada: isCash ? (x.issue_date || "") : payWed(),
+    uhrada: isCash ? (x.issue_date || "") : payWed(x.due_date),
     poznamka: "",
     mena: (x.currency || "EUR").toUpperCase(),
     article_id: artById(x.article_id) ? x.article_id : "",
@@ -554,10 +548,9 @@ function fillForm(item, x){
   if(!item.form.druh_platby) warnings.push("Druh platby / položka sa z dokladu nedá určiť — vyberte článok");
   // poznámky na kontrolu (faktúra sa zapíše normálne)
   const notes = [];
-  const wed = payWed();
+  const wed = nextWednesday();
   if(item.form.datum_splatnosti && item.form.datum_splatnosti < weekFrom(wed)) notes.push(`po splatnosti (spl. ${fmtDate(item.form.datum_splatnosti)}) – skontrolovať, či nebola zaplatená`);
   if(!item.form.datum_splatnosti && !isCash) notes.push("bez dátumu splatnosti – skontrolovať");
-  if(!isCash && item.form.datum_splatnosti && item.form.datum_splatnosti > dueLimit(wed)) notes.push(`splatnosť až ${fmtDate(item.form.datum_splatnosti)} – daná do platby ${fmtDate(wed)}, skontrolovať`);
   if(item.form.datum && item.form.datum.slice(0,7) < item.form.obdobie) notes.push(`FA z ${fmtDate(item.form.datum)} (starší mesiac)`);
   if(prevUnknown) notes.unshift("prevádzka nie je na faktúre – skontrolovať");
   item.form.poznamka = notes.join("; ");
@@ -715,7 +708,8 @@ async function saveItem(item){
       dodavatel:f.dodavatel.trim(), ico, vs:f.vs.trim()||null, cislo_dokladu:f.cislo_dokladu.trim()||null,
       suma_cash_bez_dph: f.payKind==="cash" ? bez : null,
       suma_fa_bez_dph: f.payKind==="fa" ? bez : null,
-      dph:num(f.dph), celkom:num(f.celkom), mena:f.mena||"EUR", uhrada:f.uhrada||null,
+      dph:num(f.dph), celkom:num(f.celkom), mena:f.mena||"EUR",
+      uhrada:(f.payKind!=="cash" && f.uhrada===payWed(x.due_date) ? payWed(f.datum_splatnosti) : f.uhrada)||null,
       poznamka:f.poznamka.trim()||null, file_path:item.path, extracted:item.extracted||null,
       prevadzka:f.prevadzka||null, article_id:f.article_id?+f.article_id:null, manazer:f.manazer.trim()||null,
       specifikacia:f.specifikacia.trim()||null, cfz:f.cfz.trim()||null,

@@ -7,3 +7,4 @@
 - 2026-12-21 21:55 · claude · main · done: register — 15.12 invoices (due<=19.12) moved to payment 16.12 (38 FA), deleted Bidfood dobropis -35; single save asks before saving negative invoice
 - 2026-12-21 22:02 · claude · main · done: payment 23.12 block (27 FA, 24637.63 EUR); new invoices now default to next Wednesday payment on save (note if due later than that Saturday)
 - 2026-12-21 22:09 · claude · main · done: Add tab has 'Platba (streda)' picker — new invoices go to chosen Wednesday (remembered, snapped to Wednesday)
+- 2026-12-21 22:14 · claude · main · done: payment Wednesday now from due date (Sun–Sat week: due 20–26.12→23.12, 27.12–2.1→30.12; overdue/none→nearest); picker removed; EU Poultry 262016112 moved to 30.12
