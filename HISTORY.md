@@ -6,3 +6,4 @@
 - 2026-12-21 21:48 · claude · main · done: register guard — bulk pay won't move already-paid invoices without confirm; chkAll selects only unpaid; DB check of batches pending (Supabase connector points to FAT org)
 - 2026-12-21 21:55 · claude · main · done: register — 15.12 invoices (due<=19.12) moved to payment 16.12 (38 FA), deleted Bidfood dobropis -35; single save asks before saving negative invoice
 - 2026-12-21 22:02 · claude · main · done: payment 23.12 block (27 FA, 24637.63 EUR); new invoices now default to next Wednesday payment on save (note if due later than that Saturday)
+- 2026-12-21 22:09 · claude · main · done: Add tab has 'Platba (streda)' picker — new invoices go to chosen Wednesday (remembered, snapped to Wednesday)
