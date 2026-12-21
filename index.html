@@ -526,7 +526,8 @@ function fillForm(item, x){
     bez_dph: base ?? "",
     dph: vat ?? "",
     celkom: total ?? "",
-    uhrada: isCash ? (x.issue_date || "") : "",
+    // faktúra ide hneď do platby najbližšej stredy (blok «S7 s.r.o. dátum» v registri); dá sa zmeniť alebo vymazať
+    uhrada: isCash ? (x.issue_date || "") : nextWednesday(),
     poznamka: "",
     mena: (x.currency || "EUR").toUpperCase(),
     article_id: artById(x.article_id) ? x.article_id : "",
@@ -546,6 +547,7 @@ function fillForm(item, x){
   const wed = nextWednesday();
   if(item.form.datum_splatnosti && item.form.datum_splatnosti < weekFrom(wed)) notes.push(`po splatnosti (spl. ${fmtDate(item.form.datum_splatnosti)}) – skontrolovať, či nebola zaplatená`);
   if(!item.form.datum_splatnosti && !isCash) notes.push("bez dátumu splatnosti – skontrolovať");
+  if(!isCash && item.form.datum_splatnosti && item.form.datum_splatnosti > dueLimit(wed)) notes.push(`splatnosť až ${fmtDate(item.form.datum_splatnosti)} – daná do platby ${fmtDate(wed)}, skontrolovať`);
   if(item.form.datum && item.form.datum.slice(0,7) < item.form.obdobie) notes.push(`FA z ${fmtDate(item.form.datum)} (starší mesiac)`);
   if(prevUnknown) notes.unshift("prevádzka nie je na faktúre – skontrolovať");
   item.form.poznamka = notes.join("; ");
@@ -601,7 +603,7 @@ function renderQueue(){
           <label class="f">DPH<input data-k="dph" value="${esc(f.dph)}" inputmode="decimal"></label>
           <label class="f">Celkom<input data-k="celkom" value="${esc(f.celkom)}" inputmode="decimal"></label>
           <label class="f">Splatnosť<input type="date" data-k="datum_splatnosti" value="${esc(f.datum_splatnosti)}"></label>
-          <label class="f">Úhrada<input type="date" data-k="uhrada" value="${esc(f.uhrada)}"></label>
+          <label class="f">Úhrada / platba (streda)<input type="date" data-k="uhrada" value="${esc(f.uhrada)}"></label>
           <label class="f">Číslo dokladu<input data-k="cislo_dokladu" value="${esc(f.cislo_dokladu)}"></label>
           <label class="f w2">Poznámka<input data-k="poznamka" value="${esc(f.poznamka)}"></label>
         </div>
