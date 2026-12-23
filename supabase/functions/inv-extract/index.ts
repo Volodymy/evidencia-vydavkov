@@ -141,7 +141,7 @@ Deno.serve(async (req) => {
     if (!invoices.length) return json({ error: "Nepodarilo sa rozpoznať údaje" }, 422);
     return json({ data: invoices[0], invoices });
   } catch (error) {
-    if (error instanceof Anthropic.AuthenticationError) return json({ error: `Neplatný ANTHROPIC_API_KEY (kľúč začína „${apiKey.slice(0, 10)}…“, dĺžka ${apiKey.length})` }, 500);
+    if (error instanceof Anthropic.AuthenticationError) return json({ error: "Neplatný ANTHROPIC_API_KEY" }, 500);
     if (error instanceof Anthropic.RateLimitError) return json({ error: "Príliš veľa požiadaviek, skúste o chvíľu" }, 429);
     if (error instanceof Anthropic.BadRequestError) return json({ error: `Chybná požiadavka: ${error.message}` }, 400);
     if (error instanceof Anthropic.APIError) return json({ error: `Chyba API ${error.status}: ${error.message}` }, 502);
