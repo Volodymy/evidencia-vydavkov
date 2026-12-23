@@ -134,7 +134,6 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
     <nav>
       <button data-tab="add" class="on">Додати</button>
       <button data-tab="table">Таблиця</button>
-      <button data-tab="inv">Inventúra</button>
       <button data-tab="settings">Налаштування</button>
     </nav>
   </div>
@@ -565,8 +564,7 @@ $("#stXlsBtn").onclick = async () => {
 /* ================= NAV ================= */
 $$("nav button").forEach(b => b.onclick = () => {
   $$("nav button").forEach(x=>x.classList.toggle("on", x===b));
-  const tab = b.dataset.tab==="inv" ? "table" : b.dataset.tab;
-  if(b.dataset.tab==="inv"){ state.tableCat = "inv"; renderCatTabs(); }
+  const tab = b.dataset.tab;
   for (const t of ["add","table","settings"]) $("#tab-"+t).classList.toggle("hidden", t!==tab);
   if(tab==="table") loadInvoices();
 });
