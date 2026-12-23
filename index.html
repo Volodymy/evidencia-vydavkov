@@ -169,24 +169,9 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
         <button class="btn" id="exportAllBtn">⬇ Excel за весь час</button>
       </div>
       <div class="tabs" id="catTabs"></div>
-      <div class="row small" style="margin-bottom:8px" id="bulkBar">
-        <span class="muted">Позначені:</span>
-        <input type="date" id="bulkDate" class="inp" style="width:auto;padding:5px 8px">
-        <button class="btn" id="pickDueBtn" title="Позначає неоплачені фактури зі splatnosťou до суботи тижня платби (для середи 16.12: тиждень 13.12–19.12, плюс прострочені й без дати — вони з позначкою ⚠)">Вибрати фактури тижня</button>
-        <button class="btn" id="bulkPayBtn" title="Позначені фактури потраплять у блок «S7 s.r.o. дата» (платби зазвичай у середу)">Додати в платбу</button>
-        <button class="btn" id="bulkMoveBtn">Перенести в іншу таблицю</button>
-        <button class="btn" id="fixCatBtn" style="display:none;border-color:var(--err);color:var(--err)"></button>
-      </div>
-      <div class="tablewrap"><table id="grid"></table></div>
-      <p class="muted small" id="tableEmpty"></p>
-    </div>
-  </section>
-
-  <!-- INVENTÚRA -->
-  <section id="tab-inv" class="hidden">
-    <div class="panel">
+<div id="stBox" class="hidden">
       <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
-        <h2 style="margin:0;flex:1">Inventúra</h2>
+        <span style="flex:1"></span>
         <select id="stSheet" class="inp" style="width:auto"></select>
         <button class="btn" id="stNewBtn">+ Nový hárok</button>
         <button class="btn primary" id="stSaveBtn">Uložiť</button>
@@ -202,6 +187,17 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
       <p class="muted small" style="margin:0 0 8px">Množstvo píšte ako na hárku (napr. «198+106=304», «84 ks», «—»). Číslo sa určí samo (pri «=» výsledok za ním). Nový hárok skopíruje položky posledného hárku prevádzky s prázdnym množstvom.</p>
       <div class="tablewrap"><table id="stGrid"></table></div>
       <div class="row" style="margin-top:10px"><button class="btn" id="stAddSec">+ sekcia</button></div>
+      </div>
+      <div class="row small" style="margin-bottom:8px" id="bulkBar">
+        <span class="muted">Позначені:</span>
+        <input type="date" id="bulkDate" class="inp" style="width:auto;padding:5px 8px">
+        <button class="btn" id="pickDueBtn" title="Позначає неоплачені фактури зі splatnosťou до суботи тижня платби (для середи 16.12: тиждень 13.12–19.12, плюс прострочені й без дати — вони з позначкою ⚠)">Вибрати фактури тижня</button>
+        <button class="btn" id="bulkPayBtn" title="Позначені фактури потраплять у блок «S7 s.r.o. дата» (платби зазвичай у середу)">Додати в платбу</button>
+        <button class="btn" id="bulkMoveBtn">Перенести в іншу таблицю</button>
+        <button class="btn" id="fixCatBtn" style="display:none;border-color:var(--err);color:var(--err)"></button>
+      </div>
+      <div class="tablewrap"><table id="grid"></table></div>
+      <p class="muted small" id="tableEmpty"></p>
     </div>
   </section>
 
@@ -510,9 +506,10 @@ $("#stXlsBtn").onclick = async () => {
 /* ================= NAV ================= */
 $$("nav button").forEach(b => b.onclick = () => {
   $$("nav button").forEach(x=>x.classList.toggle("on", x===b));
-  for (const t of ["add","table","inv","settings"]) $("#tab-"+t).classList.toggle("hidden", t!==b.dataset.tab);
-  if(b.dataset.tab==="table") loadInvoices();
-  if(b.dataset.tab==="inv") loadStock();
+  const tab = b.dataset.tab==="inv" ? "table" : b.dataset.tab;
+  if(b.dataset.tab==="inv"){ state.tableCat = "inv"; renderCatTabs(); }
+  for (const t of ["add","table","settings"]) $("#tab-"+t).classList.toggle("hidden", t!==tab);
+  if(tab==="table") loadInvoices();
 });
 
 /* ================= UPLOAD QUEUE ================= */
@@ -843,9 +840,10 @@ async function saveItem(item){
 /* ================= TABLE ================= */
 function renderCatTabs(){
   $("#catTabs").innerHTML = state.categories.map(c=>`<button data-cat="${c.id}" class="${c.id===state.tableCat?"on":""}">${esc(c.name)}</button>`).join("")
-    + `<button data-cat="reg" class="${state.tableCat==="reg"?"on":""}">📋 Register platieb</button>`;
+    + `<button data-cat="reg" class="${state.tableCat==="reg"?"on":""}">📋 Register platieb</button>`
+    + `<button data-cat="inv" class="${state.tableCat==="inv"?"on":""}">📦 Inventúra</button>`;
 }
-$("#catTabs").onclick = e => { const b=e.target.closest("[data-cat]"); if(!b) return; state.tableCat = b.dataset.cat==="reg" ? "reg" : +b.dataset.cat; renderCatTabs(); renderTable(); };
+$("#catTabs").onclick = e => { const b=e.target.closest("[data-cat]"); if(!b) return; state.tableCat = ["reg","inv"].includes(b.dataset.cat) ? b.dataset.cat : +b.dataset.cat; renderCatTabs(); renderTable(); };
 
 function sheetTitle(catId, period){
   const [y,m] = period.split("-");
@@ -905,6 +903,10 @@ function renderRegister(){
 }
 
 async function renderTable(){
+  const isInv = state.tableCat==="inv";
+  $("#stBox").classList.toggle("hidden", !isInv);
+  [$("#bulkBar"), $("#grid").parentElement, $("#tableEmpty"), $("#exportRegBtn"), $("#exportBtn"), $("#exportAllBtn")].forEach(el => el.classList.toggle("hidden", isInv));
+  if(isInv){ $("#tableTitle").textContent = "Inventúra"; await loadStock(); return; }
   const isReg = state.tableCat==="reg";
   $("#bulkMoveBtn").classList.toggle("hidden", isReg); if(isReg) $("#fixCatBtn").style.display = "none";
   if(isReg){ await loadRegister(); renderRegister(); return; }

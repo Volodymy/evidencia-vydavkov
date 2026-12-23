@@ -25,3 +25,6 @@ drop policy if exists inv_stock_sheets_all on public.inv_stock_sheets;
 create policy inv_stock_sheets_all on public.inv_stock_sheets for all to authenticated using (public.inv_is_member()) with check (public.inv_is_member());
 drop policy if exists inv_stock_lines_all on public.inv_stock_lines;
 create policy inv_stock_lines_all on public.inv_stock_lines for all to authenticated using (public.inv_is_member()) with check (public.inv_is_member());
+
+grant select, insert, update, delete on public.inv_stock_sheets, public.inv_stock_lines to authenticated;
+grant usage, select on sequence public.inv_stock_sheets_id_seq, public.inv_stock_lines_id_seq to authenticated;

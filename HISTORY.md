@@ -12,3 +12,4 @@
 - 2026-12-22 17:44 · claude · main · done: export/S7_CRM_Copilot_2026-12-22.zip — code + DB data (xlsx/json, 1295 FA) + Copilot start instructions; export/ gitignored (business data)
 - 2026-12-22 17:50 · claude · main · done: Copilot package as separate files (docx instructions+rules, xlsx data, txt code) instead of zip
 - 2026-12-23 20:41 · claude · main · done: Inventúra module — tables inv_stock_sheets/lines (migration 20261223_inventura.sql applied), tab with edit/new sheet (copies items)/Excel export; Frango Nivy 30.09.2026 sheet transcribed from photos (174 rows)
+- 2026-12-23 20:46 · claude · main · done: Inventúra moved into Table tab (catTabs «📦 Inventúra»), nav button opens it; fixed missing GRANTs on inv_stock_* (sheet was invisible)
