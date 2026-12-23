@@ -3,7 +3,7 @@
 
 ## Зараз
 - Застосунок працює: сканування фактур (edge function `inv-extract`, Claude Opus 5.5) і register platieb для S7 s.r.o.
-- Остання велика зміна: реєстр платб v2 (міграція `20261208_register_platieb_v2.sql`).
+- Остання велика зміна: модуль Inventúra (міграція `20261223_inventura.sql`, вкладка «Inventúra»); перший hárok Frango Nivy 30.09.2026.
 
 ## Наступний крок
 1. Немає запланованих задач.
