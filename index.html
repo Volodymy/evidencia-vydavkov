@@ -30,7 +30,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--line)}
 .bar{max-width:1200px;margin:0 auto;padding:10px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .brand{font-weight:700;margin-right:auto}
-nav{display:flex;gap:4px}
+nav{display:flex;gap:4px;overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
+nav button{flex:0 0 auto}
 nav button{border:0;background:none;padding:8px 12px;border-radius:8px;cursor:pointer;color:var(--muted)}
 nav button.on{background:var(--accent-soft);color:var(--ink);font-weight:600}
 main{max-width:1200px;margin:0 auto;padding:16px}
