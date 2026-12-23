@@ -483,12 +483,21 @@ $("#stScanInput").onchange = async e => {
     const base = ST.sheets.find(x=>x.prevadzka===folder) || ST.sheets[0];
     let template = [];
     if(base){ const { data } = await sb.from("inv_stock_lines").select("section,name,unit").eq("sheet_id", base.id).order("sort"); template = (data||[]).filter(l=>l.name); }
-    btn.textContent = "⏳ Claude čita hárok (1–3 min)…";
-    const { data, error } = await sb.functions.invoke("stock-extract", { body: { files: parts, template, prevadzky: stFolders() } });
-    if(error){ let m = error.message; try{ m = (await error.context.json()).error || m; }catch{} throw new Error(m); }
-    if(data?.error) throw new Error(data.error);
-    const r = data?.data;
-    if(!r?.lines?.length) throw new Error("Hárok sa nepodarilo rozpoznať");
+    // každá strana zvlášť a súbežne (jedna požiadavka na všetky strany prekročí limit 150 s)
+    let done = 0; btn.textContent = `⏳ Claude čita hárok: 0/${parts.length} strán…`;
+    const pages = await Promise.all(parts.map(async (part, i) => {
+      const { data, error } = await sb.functions.invoke("stock-extract", { body: { files:[part], template, prevadzky: stFolders() } });
+      if(error){ let m = error.message; try{ m = (await error.context.json()).error || m; }catch{} if(error.context?.status===546) m = "časový limit"; throw new Error(`strana ${i+1}: ${m}`); }
+      if(data?.error) throw new Error(`strana ${i+1}: ${data.error}`);
+      btn.textContent = `⏳ Claude čita hárok: ${++done}/${parts.length} strán…`;
+      return data?.data;
+    }));
+    const r = { datum:null, title:null, prevadzka:null, lines:[] }; let sec = "";
+    for(const pg of pages){ if(!pg) continue;
+      r.datum ||= pg.datum; r.title ||= pg.title; r.prevadzka ||= pg.prevadzka;
+      for(const l of pg.lines||[]){ if((l.section||"").trim()) sec = l.section.trim(); r.lines.push({ ...l, section: (l.section||"").trim() || sec || "—" }); }
+    }
+    if(!r.lines.length) throw new Error("Hárok sa nepodarilo rozpoznať");
     const found = matchPrev(r.prevadzka) || prevFromText(r.title) || "";
     let prev = folder;
     if(found && found !== folder && confirm(`Na hárku je «${r.title || r.prevadzka}» (${found}), ale otvorený je priečinok ${folder}.\n\nOK — uložiť do ${found}\nZrušiť — uložiť do ${folder}`)) prev = found;

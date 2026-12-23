@@ -15,3 +15,4 @@
 - 2026-12-23 20:46 · claude · main · done: Inventúra moved into Table tab (catTabs «📦 Inventúra»), nav button opens it; fixed missing GRANTs on inv_stock_* (sheet was invisible)
 - 2026-12-23 20:55 · claude · main · done: Inventúra — folders per prevádzka (Slnečnice/Nivy/Nitra CK/Nitra P) and «📷 Сканувати лист» via new edge function stock-extract (v1, Opus 5.5 effort medium, multi-page, uncertain rows ⚠ yellow)
 - 2026-12-23 21:10 · claude · main · done: removed top nav «Inventúra» button; inventory only in Таблиця → 📦 Inventúra
+- 2026-12-23 21:24 · claude · main · done: stock-extract v2 — scan each page as separate parallel request (4 pages in one call hit 150s limit, 546); sections continue across pages client-side

@@ -1,4 +1,4 @@
-// Edge Function: rozpoznanie ručne vyplneného inventúrneho hárku (fotky/PDF všetkých strán) cez Claude.
+// Edge Function: rozpoznanie ručne vyplneného inventúrneho hárku (fotky/PDF strán) cez Claude.
 // Vstup (POST JSON): { files: {file_b64, media_type}[], template?: {section,name,unit}[], prevadzky?: string[] }
 // Výstup: { data: { datum, title, prevadzka, lines: {section,name,unit,raw,note,uncertain}[] } } alebo { error }
 import Anthropic from "npm:@anthropic-ai/sdk@1.16.0";
@@ -15,7 +15,7 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
 const Line = z.object({
-  section: z.string().describe("sekcia presne ako na hárku, napr. Mäso/polotovary, Nápoje, Zelenina"),
+  section: z.string().describe("sekcia presne ako na hárku, napr. Mäso/polotovary, Nápoje, Zelenina; \"\" ak strana začína bez nadpisu"),
   name: z.string().describe("názov položky ako na hárku (aj ručne dopísané položky)"),
   unit: z.string().nullable().describe("jednotka zo stĺpca jednotka (kg, ks, l, bal …)"),
   raw: z.string().nullable().describe("množstvo PRESNE ako je napísané rukou, napr. '108,7', '84 ks', '198+106=304', '—', '≈900'; prázdna bunka = null"),
@@ -30,9 +30,10 @@ const Result = z.object({
 });
 
 const SYSTEM = `Si presný prepisovač ručne vyplnených inventúrnych hárkov reštaurácie (slovenčina).
-Dostaneš fotky VŠETKÝCH strán jedného hárku v poradí. Prepíš každý riadok tabuľky v poradí zhora nadol, stranu po strane.
+Dostaneš fotku strany (alebo viac strán v poradí) jedného hárku. Prepíš každý riadok tabuľky v poradí zhora nadol.
 Pravidlá:
-- Tabuľka má stĺpce: Názov/kategória | jednotka | množstvo. Sekcie sú oranžové nadpisy (Mäso/polotovary, Nápoje, Obaľovacie zmesi, Zelenina, Suchý sklad a koreniny, Obaly+drogéria …). Strana bez nadpisu pokračuje sekciou z predchádzajúcej strany.
+- Tabuľka má stĺpce: Názov/kategória | jednotka | množstvo. Sekcie sú oranžové nadpisy (Mäso/polotovary, Nápoje, Obaľovacie zmesi, Zelenina, Suchý sklad a koreniny, Obaly+drogéria …).
+- Často dostaneš len JEDNU stranu. Riadky na začiatku strany pred prvým nadpisom sekcie (pokračovanie z predchádzajúcej strany) majú section = "" (prázdny reťazec). Dátum a nadpis vyplň len ak sú na tejto strane, inak null.
 - POZOR na šikmé fotky a ohnutý papier: čiary tabuľky bývajú šikmé, ručne písané čísla sú často posunuté pod alebo nad riadok. Priraďuj čísla podľa buniek stĺpca množstvo (sleduj čiary), nie podľa výšky textu. Skontroluj, či počet hodnôt sedí s počtom riadkov; prázdne bunky ostávajú prázdne (raw = null). Ak si nie si istý, nastav uncertain = true.
 - raw = presne to, čo je napísané (čiarka ako desatinný oddeľovač, '—' pre pomlčku, výpočty celé napr. '198+106=304', jednotky ak sú dopísané napr. '84 ks', '5 litrov').
 - Ručne dopísané položky (pod tabuľkou, na okraji, napr. 'Kura 1,0 = 63', 'Pepper 66') pridaj ako samostatné riadky do sekcie, ku ktorej patria, s note 'dopísané rukou'.
