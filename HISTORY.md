@@ -17,3 +17,4 @@
 - 2026-12-23 21:10 · claude · main · done: removed top nav «Inventúra» button; inventory only in Таблиця → 📦 Inventúra
 - 2026-12-23 21:24 · claude · main · done: stock-extract v2 — scan each page as separate parallel request (4 pages in one call hit 150s limit, 546); sections continue across pages client-side
 - 2026-12-23 21:41 · claude · main · done: security audit — RLS ok on all inv_* (member-only), buckets private, functions JWT+member check; removed API-key prefix from inv-extract error (v9)
+- 2026-12-23 22:27 · claude · main · done: Supabase Auth hardened by user — min password length 8, secure password change on (leaked-password check needs Pro, not enabled)
