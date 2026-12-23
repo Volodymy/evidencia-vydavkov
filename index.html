@@ -133,6 +133,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
     <nav>
       <button data-tab="add" class="on">Додати</button>
       <button data-tab="table">Таблиця</button>
+      <button data-tab="inv">Inventúra</button>
       <button data-tab="settings">Налаштування</button>
     </nav>
   </div>
@@ -178,6 +179,29 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
       </div>
       <div class="tablewrap"><table id="grid"></table></div>
       <p class="muted small" id="tableEmpty"></p>
+    </div>
+  </section>
+
+  <!-- INVENTÚRA -->
+  <section id="tab-inv" class="hidden">
+    <div class="panel">
+      <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
+        <h2 style="margin:0;flex:1">Inventúra</h2>
+        <select id="stSheet" class="inp" style="width:auto"></select>
+        <button class="btn" id="stNewBtn">+ Nový hárok</button>
+        <button class="btn primary" id="stSaveBtn">Uložiť</button>
+        <button class="btn" id="stXlsBtn">⬇ Excel</button>
+        <button class="btn" id="stDelBtn" style="border-color:var(--err);color:var(--err)">Zmazať hárok</button>
+      </div>
+      <div class="row small" style="gap:10px;flex-wrap:wrap;margin-bottom:10px">
+        <label class="f" style="max-width:180px">Prevádzka<select id="stPrev" class="inp"></select></label>
+        <label class="f" style="max-width:170px">Dátum<input type="date" id="stDate" class="inp"></label>
+        <label class="f" style="flex:1;min-width:220px">Názov hárku<input id="stTitle" class="inp"></label>
+        <label class="f" style="flex:1;min-width:220px">Poznámka<input id="stNote" class="inp"></label>
+      </div>
+      <p class="muted small" style="margin:0 0 8px">Množstvo píšte ako na hárku (napr. «198+106=304», «84 ks», «—»). Číslo sa určí samo (pri «=» výsledok za ním). Nový hárok skopíruje položky posledného hárku prevádzky s prázdnym množstvom.</p>
+      <div class="tablewrap"><table id="stGrid"></table></div>
+      <div class="row" style="margin-top:10px"><button class="btn" id="stAddSec">+ sekcia</button></div>
     </div>
   </section>
 
@@ -393,11 +417,102 @@ async function loadInvoices(){
 }
 $("#period").addEventListener("change", () => { sessionStorageSet("period", $("#period").value); loadInvoices(); renderQueue(); });
 
+
+/* ================= INVENTÚRA ================= */
+const ST = { sheets:[], cur:null, lines:[] };
+const stQty = raw => { let r = String(raw||"").trim(); if(!r || /^[—–-]+$/.test(r)) return null; if(r.includes("=")) r = r.split("=").pop();
+  const m = r.replace(/\s/g,"").match(/\d+(?:[.,]\d+)?/); return m ? Number(m[0].replace(",",".")) : null; };
+async function loadStock(selectId){
+  const { data, error } = await sb.from("inv_stock_sheets").select("*").order("datum",{ascending:false}).order("id",{ascending:false});
+  if(error) return toast("Помилка: "+error.message);
+  ST.sheets = data || [];
+  $("#stPrev").innerHTML = state.prevadzky.map(p=>`<option>${esc(p)}</option>`).join("");
+  $("#stSheet").innerHTML = ST.sheets.length ? ST.sheets.map(x=>`<option value="${x.id}">${esc(x.prevadzka)} · ${fmtDate(x.datum)}${x.title?" · "+esc(x.title):""}</option>`).join("") : `<option value="">— žiadny hárok —</option>`;
+  const id = selectId || ST.cur?.id || ST.sheets[0]?.id;
+  if(id){ $("#stSheet").value = String(id); await openStock(+id); } else { ST.cur=null; ST.lines=[]; renderStock(); }
+}
+async function openStock(id){
+  ST.cur = ST.sheets.find(x=>x.id===id) || null; if(!ST.cur) return;
+  const { data, error } = await sb.from("inv_stock_lines").select("*").eq("sheet_id", id).order("sort");
+  if(error) return toast("Помилка: "+error.message);
+  ST.lines = (data||[]).map(l=>({ section:l.section, name:l.name||"", unit:l.unit||"", raw:l.raw||"", note:l.note||"" }));
+  $("#stPrev").value = ST.cur.prevadzka; $("#stDate").value = ST.cur.datum; $("#stTitle").value = ST.cur.title||""; $("#stNote").value = ST.cur.poznamka||"";
+  renderStock();
+}
+function stReadForm(){
+  $$("#stGrid tr[data-i]").forEach(tr => { const l = ST.lines[+tr.dataset.i]; $$("[data-k]", tr).forEach(inp => l[inp.dataset.k] = inp.value); });
+  $$("#stGrid [data-sec]").forEach(inp => { const old = inp.dataset.sec, nv = inp.value.trim()||old; ST.lines.forEach(l=>{ if(l.section===old) l.section=nv; }); });
+}
+function renderStock(){
+  const secs = [...new Set(ST.lines.map(l=>l.section))];
+  const cell = (i,k,w,ph="") => `<td><input data-k="${k}" class="inp" style="width:${w};padding:3px 6px" value="${esc(ST.lines[i][k])}" placeholder="${ph}"></td>`;
+  $("#stGrid").innerHTML = `<thead><tr><th>Názov/kategória</th><th>jednotka</th><th>množstvo</th><th class="n">číslo</th><th>poznámka</th><th></th></tr></thead><tbody>` +
+    secs.map(sec => `<tr><td colspan="6" style="background:#f4b183;color:#1b1f1c;font-weight:700"><input data-sec="${esc(sec)}" value="${esc(sec)}" class="inp" style="width:260px;padding:3px 6px;font-weight:700;background:transparent;border-color:transparent"> <button class="btn" data-addrow="${esc(sec)}" style="padding:2px 8px">+ riadok</button></td></tr>` +
+      ST.lines.map((l,i)=>[l,i]).filter(([l])=>l.section===sec).map(([l,i]) => { const q = stQty(l.raw);
+        return `<tr data-i="${i}">${cell(i,"name","260px")}${cell(i,"unit","90px")}${cell(i,"raw","140px","—")}<td class="n muted">${q==null?"":String(q).replace(".",",")}</td>${cell(i,"note","240px")}<td><button class="btn" data-delrow="${i}" style="padding:2px 8px" title="Odstrániť riadok">✕</button></td></tr>`; }).join("")
+    ).join("") + `</tbody>`;
+  $$("#stGrid [data-k=raw]").forEach(inp => inp.oninput = () => { const td = inp.closest("tr").children[3]; const q = stQty(inp.value); td.textContent = q==null ? "" : String(q).replace(".",","); });
+  $$("#stGrid [data-addrow]").forEach(b => b.onclick = () => { stReadForm(); const sec = b.dataset.addrow; let at = -1; ST.lines.forEach((l,i)=>{ if(l.section===sec) at=i; }); ST.lines.splice(at+1,0,{section:sec,name:"",unit:"",raw:"",note:""}); renderStock(); });
+  $$("#stGrid [data-delrow]").forEach(b => b.onclick = () => { stReadForm(); ST.lines.splice(+b.dataset.delrow,1); renderStock(); });
+}
+$("#stSheet").onchange = e => e.target.value && openStock(+e.target.value);
+$("#stAddSec").onclick = () => { const n = prompt("Názov sekcie"); if(!n) return; stReadForm(); ST.lines.push({section:n.trim(),name:"",unit:"",raw:"",note:""}); renderStock(); };
+$("#stNewBtn").onclick = async () => {
+  if(ST.cur) stReadForm();
+  const prev = $("#stPrev").value || state.prevadzky[0];
+  const d = prompt(`Dátum inventúry pre ${prev} (RRRR-MM-DD)`, new Date().toISOString().slice(0,10)); if(!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+  const base = ST.sheets.find(x=>x.prevadzka===prev) || ST.sheets[0];
+  let lines = [];
+  if(base){ const { data } = await sb.from("inv_stock_lines").select("*").eq("sheet_id", base.id).order("sort"); lines = data||[]; }
+  const title = base?.prevadzka===prev ? base.title : `Inventúrny hárok ${prev}`;
+  const { data:sh, error } = await sb.from("inv_stock_sheets").insert({ prevadzka:prev, datum:d, title }).select().single();
+  if(error) return toast("Помилка: "+error.message);
+  if(lines.length){ const { error:e2 } = await sb.from("inv_stock_lines").insert(lines.map((l,i)=>({ sheet_id:sh.id, sort:i, section:l.section, name:l.name, unit:l.unit }))); if(e2) return toast("Помилка: "+e2.message); }
+  toast(`Nový hárok ${prev} ${fmtDate(d)} (${lines.length} položiek)`); loadStock(sh.id);
+};
+$("#stSaveBtn").onclick = async () => {
+  if(!ST.cur) return toast("Najprv vytvorte hárok");
+  stReadForm();
+  const { error } = await sb.from("inv_stock_sheets").update({ prevadzka:$("#stPrev").value, datum:$("#stDate").value, title:$("#stTitle").value.trim()||null, poznamka:$("#stNote").value.trim()||null }).eq("id", ST.cur.id);
+  if(error) return toast("Помилка: "+error.message);
+  const rows = ST.lines.map((l,i)=>({ sheet_id:ST.cur.id, sort:i, section:l.section, name:l.name.trim(), unit:l.unit.trim()||null, raw:l.raw.trim()||null, qty:stQty(l.raw), note:l.note.trim()||null }));
+  const del = await sb.from("inv_stock_lines").delete().eq("sheet_id", ST.cur.id); if(del.error) return toast("Помилка: "+del.error.message);
+  const ins = await sb.from("inv_stock_lines").insert(rows); if(ins.error) return toast("Помилка (riadky neuložené, skúste znova): "+ins.error.message);
+  toast(`Uložené: ${rows.length} riadkov`); loadStock(ST.cur.id);
+};
+$("#stDelBtn").onclick = async () => {
+  if(!ST.cur || !confirm(`Zmazať hárok ${ST.cur.prevadzka} ${fmtDate(ST.cur.datum)}?`)) return;
+  const { error } = await sb.from("inv_stock_sheets").delete().eq("id", ST.cur.id); if(error) return toast("Помилка: "+error.message);
+  ST.cur = null; loadStock();
+};
+$("#stXlsBtn").onclick = async () => {
+  if(!ST.cur) return; stReadForm();
+  const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet(`${$("#stPrev").value} ${fmtDate($("#stDate").value)}`.slice(0,31).replace(/[\\/?*\[\]:]/g,"-"));
+  ws.columns = [{width:34},{width:12},{width:18},{width:34}];
+  const thin = {style:"thin"}, box = {top:thin,left:thin,bottom:thin,right:thin};
+  const r1 = ws.addRow(["dátum:", fmtDate($("#stDate").value), $("#stTitle").value || `Inventúrny hárok ${$("#stPrev").value}`]);
+  r1.getCell(2).fill = {type:"pattern",pattern:"solid",fgColor:{argb:"FFFFFF00"}}; r1.font = {bold:true};
+  ws.addRow(["Názov/kategória","jednotka"]).font = {bold:true};
+  const secs = [...new Set(ST.lines.map(l=>l.section))];
+  for(const sec of secs){
+    const h = ws.addRow([sec,"","množstvo","poznámka"]); h.getCell(1).fill = {type:"pattern",pattern:"solid",fgColor:{argb:"FFF4B183"}}; h.font = {bold:true};
+    for(const l of ST.lines.filter(x=>x.section===sec)){
+      const raw = l.raw.trim(), num = /^\d+(?:[.,]\d+)?$/.test(raw) ? Number(raw.replace(",",".")) : raw;
+      const r = ws.addRow([l.name, l.unit, num, l.note]); [1,2,3].forEach(c => r.getCell(c).border = box);
+      if(typeof num === "number") r.getCell(3).numFmt = "0.###";
+    }
+    ws.addRow([]);
+  }
+  if($("#stNote").value.trim()) ws.addRow(["Poznámka: "+$("#stNote").value.trim()]);
+  await downloadWb(wb, `inventura_${$("#stPrev").value.replace(/\W+/g,"_")}_${$("#stDate").value}.xlsx`);
+};
+
 /* ================= NAV ================= */
 $$("nav button").forEach(b => b.onclick = () => {
   $$("nav button").forEach(x=>x.classList.toggle("on", x===b));
-  for (const t of ["add","table","settings"]) $("#tab-"+t).classList.toggle("hidden", t!==b.dataset.tab);
+  for (const t of ["add","table","inv","settings"]) $("#tab-"+t).classList.toggle("hidden", t!==b.dataset.tab);
   if(b.dataset.tab==="table") loadInvoices();
+  if(b.dataset.tab==="inv") loadStock();
 });
 
 /* ================= UPLOAD QUEUE ================= */
