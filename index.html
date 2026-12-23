@@ -171,7 +171,10 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
       </div>
       <div class="tabs" id="catTabs"></div>
 <div id="stBox" class="hidden">
+      <div class="tabs" id="stFolders"></div>
       <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
+        <button class="btn primary" id="stScanBtn">📷 Сканувати лист</button>
+        <input type="file" id="stScanInput" accept="image/*,application/pdf" multiple class="hidden">
         <span style="flex:1"></span>
         <select id="stSheet" class="inp" style="width:auto"></select>
         <button class="btn" id="stNewBtn">+ Nový hárok</button>
@@ -416,17 +419,27 @@ $("#period").addEventListener("change", () => { sessionStorageSet("period", $("#
 
 
 /* ================= INVENTÚRA ================= */
-const ST = { sheets:[], cur:null, lines:[] };
+const ST = { sheets:[], cur:null, lines:[], folder:null };
+// priečinky inventúry = fyzické prevádzky (bez Admin a kombinovaných)
+const stFolders = () => state.prevadzky.filter(p => !/^admin$/i.test(p.trim()) && !p.includes("/"));
+const stFolderSheets = () => ST.sheets.filter(x => x.prevadzka === ST.folder);
 const stQty = raw => { let r = String(raw||"").trim(); if(!r || /^[—–-]+$/.test(r)) return null; if(r.includes("=")) r = r.split("=").pop();
   const m = r.replace(/\s/g,"").match(/\d+(?:[.,]\d+)?/); return m ? Number(m[0].replace(",",".")) : null; };
 async function loadStock(selectId){
   const { data, error } = await sb.from("inv_stock_sheets").select("*").order("datum",{ascending:false}).order("id",{ascending:false});
   if(error) return toast("Помилка: "+error.message);
   ST.sheets = data || [];
+  const folders = stFolders();
+  if(selectId){ const sh = ST.sheets.find(x=>x.id===+selectId); if(sh) ST.folder = sh.prevadzka; }
+  if(!ST.folder || !folders.includes(ST.folder)) ST.folder = folders.find(f => ST.sheets.some(x=>x.prevadzka===f)) || folders[0];
+  $("#stFolders").innerHTML = folders.map(f => { const n = ST.sheets.filter(x=>x.prevadzka===f).length;
+    return `<button data-folder="${esc(f)}" class="${f===ST.folder?"on":""}">📁 ${esc(f)} <span class="muted">(${n})</span></button>`; }).join("");
   $("#stPrev").innerHTML = state.prevadzky.map(p=>`<option>${esc(p)}</option>`).join("");
-  $("#stSheet").innerHTML = ST.sheets.length ? ST.sheets.map(x=>`<option value="${x.id}">${esc(x.prevadzka)} · ${fmtDate(x.datum)}${x.title?" · "+esc(x.title):""}</option>`).join("") : `<option value="">— žiadny hárok —</option>`;
-  const id = selectId || ST.cur?.id || ST.sheets[0]?.id;
-  if(id){ $("#stSheet").value = String(id); await openStock(+id); } else { ST.cur=null; ST.lines=[]; renderStock(); }
+  const list = stFolderSheets();
+  $("#stSheet").innerHTML = list.length ? list.map(x=>`<option value="${x.id}">${fmtDate(x.datum)}${x.title?" · "+esc(x.title):""}</option>`).join("") : `<option value="">— v priečinku nie je hárok —</option>`;
+  const id = selectId || (list.some(x=>x.id===ST.cur?.id) ? ST.cur.id : list[0]?.id);
+  if(id){ $("#stSheet").value = String(id); await openStock(+id); }
+  else { ST.cur=null; ST.lines=[]; $("#stPrev").value = ST.folder; $("#stDate").value = ""; $("#stTitle").value = ""; $("#stNote").value = ""; renderStock(); }
 }
 async function openStock(id){
   ST.cur = ST.sheets.find(x=>x.id===id) || null; if(!ST.cur) return;
@@ -446,17 +459,62 @@ function renderStock(){
   $("#stGrid").innerHTML = `<thead><tr><th>Názov/kategória</th><th>jednotka</th><th>množstvo</th><th class="n">číslo</th><th>poznámka</th><th></th></tr></thead><tbody>` +
     secs.map(sec => `<tr><td colspan="6" style="background:#f4b183;color:#1b1f1c;font-weight:700"><input data-sec="${esc(sec)}" value="${esc(sec)}" class="inp" style="width:260px;padding:3px 6px;font-weight:700;background:transparent;border-color:transparent"> <button class="btn" data-addrow="${esc(sec)}" style="padding:2px 8px">+ riadok</button></td></tr>` +
       ST.lines.map((l,i)=>[l,i]).filter(([l])=>l.section===sec).map(([l,i]) => { const q = stQty(l.raw);
-        return `<tr data-i="${i}">${cell(i,"name","260px")}${cell(i,"unit","90px")}${cell(i,"raw","140px","—")}<td class="n muted">${q==null?"":String(q).replace(".",",")}</td>${cell(i,"note","240px")}<td><button class="btn" data-delrow="${i}" style="padding:2px 8px" title="Odstrániť riadok">✕</button></td></tr>`; }).join("")
+        return `<tr data-i="${i}"${/⚠/.test(l.note)?' style="background:#fff3c4"':""}>${cell(i,"name","260px")}${cell(i,"unit","90px")}${cell(i,"raw","140px","—")}<td class="n muted">${q==null?"":String(q).replace(".",",")}</td>${cell(i,"note","240px")}<td><button class="btn" data-delrow="${i}" style="padding:2px 8px" title="Odstrániť riadok">✕</button></td></tr>`; }).join("")
     ).join("") + `</tbody>`;
   $$("#stGrid [data-k=raw]").forEach(inp => inp.oninput = () => { const td = inp.closest("tr").children[3]; const q = stQty(inp.value); td.textContent = q==null ? "" : String(q).replace(".",","); });
   $$("#stGrid [data-addrow]").forEach(b => b.onclick = () => { stReadForm(); const sec = b.dataset.addrow; let at = -1; ST.lines.forEach((l,i)=>{ if(l.section===sec) at=i; }); ST.lines.splice(at+1,0,{section:sec,name:"",unit:"",raw:"",note:""}); renderStock(); });
   $$("#stGrid [data-delrow]").forEach(b => b.onclick = () => { stReadForm(); ST.lines.splice(+b.dataset.delrow,1); renderStock(); });
 }
 $("#stSheet").onchange = e => e.target.value && openStock(+e.target.value);
+$("#stFolders").onclick = e => { const b = e.target.closest("[data-folder]"); if(!b) return; ST.folder = b.dataset.folder; ST.cur = null; loadStock(); };
+$("#stScanBtn").onclick = () => $("#stScanInput").click();
+$("#stScanInput").onchange = async e => {
+  const files = [...e.target.files]; e.target.value = ""; if(!files.length) return;
+  const folder = ST.folder;
+  const btn = $("#stScanBtn"); btn.disabled = true; const label = btn.textContent;
+  try{
+    btn.textContent = `⏳ Pripravujem ${files.length} strán…`;
+    const parts = [];
+    for(const f of files){
+      const isPdf = f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+      if(isPdf){ if(f.size > 20*1024*1024) throw new Error("PDF більший за 20 МБ"); parts.push({ file_b64: await blobToB64(f), media_type:"application/pdf" }); }
+      else { const { blob, mediaType } = await prepareImage(f); parts.push({ file_b64: await blobToB64(blob), media_type: mediaType }); }
+    }
+    // šablóna = posledný hárok priečinka (inak akýkoľvek posledný)
+    const base = ST.sheets.find(x=>x.prevadzka===folder) || ST.sheets[0];
+    let template = [];
+    if(base){ const { data } = await sb.from("inv_stock_lines").select("section,name,unit").eq("sheet_id", base.id).order("sort"); template = (data||[]).filter(l=>l.name); }
+    btn.textContent = "⏳ Claude čita hárok (1–3 min)…";
+    const { data, error } = await sb.functions.invoke("stock-extract", { body: { files: parts, template, prevadzky: stFolders() } });
+    if(error){ let m = error.message; try{ m = (await error.context.json()).error || m; }catch{} throw new Error(m); }
+    if(data?.error) throw new Error(data.error);
+    const r = data?.data;
+    if(!r?.lines?.length) throw new Error("Hárok sa nepodarilo rozpoznať");
+    const found = matchPrev(r.prevadzka) || prevFromText(r.title) || "";
+    let prev = folder;
+    if(found && found !== folder && confirm(`Na hárku je «${r.title || r.prevadzka}» (${found}), ale otvorený je priečinok ${folder}.\n\nOK — uložiť do ${found}\nZrušiť — uložiť do ${folder}`)) prev = found;
+    let datum = /^\d{4}-\d{2}-\d{2}$/.test(r.datum||"") ? r.datum : "";
+    if(!datum){ datum = prompt("Dátum na hárku sa nedal prečítať. Zadajte dátum (RRRR-MM-DD)", new Date().toISOString().slice(0,10)) || ""; if(!/^\d{4}-\d{2}-\d{2}$/.test(datum)) throw new Error("Bez dátumu sa hárok neuloží"); }
+    const dup = ST.sheets.find(x => x.prevadzka===prev && x.datum===datum);
+    if(dup && !confirm(`Hárok ${prev} ${fmtDate(datum)} už existuje. Uložiť ďalší?`)) return;
+    const lines = r.lines.filter(l => (l.name||"").trim() || (l.raw||"").trim());
+    const unsure = lines.filter(l=>l.uncertain).length;
+    const { data:sh, error:e1 } = await sb.from("inv_stock_sheets").insert({ prevadzka:prev, datum, title: r.title || `Inventúrny hárok ${prev}`, poznamka:`naskenované (${files.length} str.)${unsure?`, ${unsure} riadkov na kontrolu ⚠`:""}` }).select().single();
+    if(e1) throw e1;
+    const rows = lines.map((l,i)=>({ sheet_id:sh.id, sort:i, section:(l.section||"").trim()||"—", name:(l.name||"").trim(), unit:(l.unit||"").trim()||null, raw:(l.raw||"").trim()||null, qty:stQty(l.raw),
+      note:[l.uncertain?"⚠ skontrolovať":"", (l.note||"").trim()].filter(Boolean).join("; ")||null }));
+    const { error:e2 } = await sb.from("inv_stock_lines").insert(rows);
+    if(e2){ await sb.from("inv_stock_sheets").delete().eq("id", sh.id); throw e2; }
+    toast(`Naskenované: ${prev} ${fmtDate(datum)} · ${rows.length} riadkov${unsure?` · ⚠ ${unsure} na kontrolu (žlté)`:""}`, 6000);
+    ST.folder = prev; await loadStock(sh.id);
+  }catch(err){ toast("Помилка: "+(err.message||err), 6000); }
+  finally{ btn.disabled = false; btn.textContent = label; }
+};
+
 $("#stAddSec").onclick = () => { const n = prompt("Názov sekcie"); if(!n) return; stReadForm(); ST.lines.push({section:n.trim(),name:"",unit:"",raw:"",note:""}); renderStock(); };
 $("#stNewBtn").onclick = async () => {
   if(ST.cur) stReadForm();
-  const prev = $("#stPrev").value || state.prevadzky[0];
+  const prev = ST.folder || $("#stPrev").value || state.prevadzky[0];
   const d = prompt(`Dátum inventúry pre ${prev} (RRRR-MM-DD)`, new Date().toISOString().slice(0,10)); if(!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
   const base = ST.sheets.find(x=>x.prevadzka===prev) || ST.sheets[0];
   let lines = [];
